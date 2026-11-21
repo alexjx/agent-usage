@@ -237,8 +237,8 @@ The screen places today's summary and live rates at the top, then the agent char
 | --- | --- |
 | `Today 00:00:00–HH:MM:SS` | Tokens and estimated cost from local midnight through the latest snapshot |
 | `2s: +… tokens / +… output / +… USD` | Net changes in total tokens, output tokens, and estimated cost since the previous refresh; `2s` follows `--interval` |
-| `Codex ~output tok/s` | Output tokens divided by elapsed time from a logged turn start, matched tool results, or recorded inter-agent input to recorded response usage. Visible-text timing supplies estimates when only a message's duration is available. |
-| `Claude ~request tok/s` | Output tokens divided by the elapsed time from the matching API request to its last recorded assistant block, including first-output latency |
+| `Codex tok/s` | Estimated output tokens per second, timed from a logged turn start, matched tool results, or recorded inter-agent input to recorded response usage. The chart uses visible-text timing when only a message's duration is available. |
+| `Claude tok/s` | Estimated output tokens per second, timed from the matching API request to its last recorded assistant block, including first-output latency |
 
 Charts show up to **180 time bins** reconstructed from today's records, about six minutes at the default 2s interval. The horizontal labels show elapsed time up to `now` for the bins visible at the current terminal width. A completed output fills the bins it overlaps at the rate estimated from its own duration. Each bin averages concurrent outputs by their active time. When a bin has logged output and lacks a timed estimate, its bar shows observed output throughput over the trailing 10 seconds or one bin, whichever is longer. Newly completed outputs can fill earlier bins. Bars sit above a continuous zero line. Midnight resets totals and chart history.
 

@@ -113,14 +113,13 @@ fn history(
         });
     let (title, compact, minimum) = match kind {
         ChartKind::Logged => ("Logged output tok/s", "Log tok/s", "tok/s"),
-        ChartKind::Estimated {
-            agent: AgentKind::Codex,
-            ..
-        } => ("Codex ~output tok/s", "Codex ~tok/s", "Codex ~tok/s"),
-        ChartKind::Estimated {
-            agent: AgentKind::ClaudeCode,
-            ..
-        } => ("Claude ~request tok/s", "Claude ~tok/s", "Claude ~tok/s"),
+        ChartKind::Estimated { agent, .. } => {
+            let title = match agent {
+                AgentKind::Codex => "Codex tok/s",
+                AgentKind::ClaudeCode => "Claude tok/s",
+            };
+            (title, title, title)
+        }
     };
     let estimated = matches!(kind, ChartKind::Estimated { .. });
     let separator = if ascii { " / " } else { " · " };
@@ -350,9 +349,9 @@ mod tests {
     #[test]
     fn agent_charts_prefer_timed_rates_and_plot_fallback_over_the_same_axis() {
         let (_, style) = fixture(Vec::new());
-        for (agent, name, title) in [
-            (AgentKind::Codex, "Codex", "Codex ~output tok/s"),
-            (AgentKind::ClaudeCode, "Claude", "Claude ~request tok/s"),
+        for (agent, title) in [
+            (AgentKind::Codex, "Codex tok/s"),
+            (AgentKind::ClaudeCode, "Claude tok/s"),
         ] {
             let mut activity = AgentActivity {
                 agent,
@@ -393,7 +392,7 @@ mod tests {
                 assert_eq!(axis.width(), 80);
 
                 let narrow = agent_history(&activity, interval, &style, 32, 2, ascii);
-                assert!(narrow[0].starts_with(name), "{narrow:?}");
+                assert!(narrow[0].starts_with(title), "{narrow:?}");
                 assert!(narrow.iter().all(|line| line.width() <= 32));
                 assert!(narrow[1].ends_with(if ascii { '#' } else { '█' }));
                 assert_eq!(&narrow[2][9..], baseline.repeat(23));
