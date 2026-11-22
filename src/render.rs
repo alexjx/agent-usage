@@ -701,7 +701,8 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
     } else {
         id_width.max("  Subtotal".len())
     };
-    let mut detailed = cli.wide || width >= id_width + if cli.no_cost { 40 } else { 53 };
+    let mut detailed =
+        cli.wide || cli.monitor() || width >= id_width + if cli.no_cost { 40 } else { 53 };
     let columns = |detailed: bool| {
         let mut labels = vec!["Mode"];
         if detailed {
@@ -716,6 +717,19 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
         }
         labels
     };
+    let total_cells = |detailed| {
+        let mut cells = values(&report.totals, cli, detailed);
+        if cli.monitor() && !cli.no_cost {
+            let cost = cells.last_mut().unwrap();
+            if cost_unavailable {
+                *cost = "n/a".into();
+            } else if summary_cost.is_some() && (incomplete || cost_assumed) && !cost.ends_with('*')
+            {
+                cost.push('*');
+            }
+        }
+        cells
+    };
     let widths_for = |detailed: bool| {
         let titles = columns(detailed);
         let mut widths: Vec<usize> = titles.iter().map(|s| s.len()).collect();
@@ -725,9 +739,10 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
             .map(|r| &r.counts)
             .chain(report.subtotals.iter().map(|row| &row.counts))
             .chain(report.agent_totals.values())
-            .chain(std::iter::once(&report.totals))
+            .map(|row| values(row, cli, detailed))
+            .chain(std::iter::once(total_cells(detailed)))
         {
-            for (i, v) in values(row, cli, detailed).iter().enumerate() {
+            for (i, v) in row.iter().enumerate() {
                 widths[i] = widths[i].max(v.width());
             }
         }
@@ -1051,19 +1066,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
             );
         }
         total_footer.push(String::new());
-        let mut totals = values(&report.totals, cli, detailed);
-        if !cli.no_cost && cli.monitor() {
-            if let Some(cost) = totals.last_mut() {
-                if cost_unavailable {
-                    *cost = "n/a".into();
-                } else if summary_cost.is_some()
-                    && (incomplete || cost_assumed)
-                    && !cost.ends_with('*')
-                {
-                    cost.push('*');
-                }
-            }
-        }
+        let mut totals = total_cells(detailed);
         // A grand total spans all modes; leave that categorical cell empty.
         totals[0].clear();
         total_footer.extend(summary_lines(
@@ -1685,6 +1688,55 @@ mod regression_tests {
 mod agent_layout_tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn monitor_keeps_token_columns_until_the_rendered_table_no_longer_fits() {
+        let cli = Cli::parse_from(["agent-usage", "monitor", "--color", "never"]);
+        let mut report = crate::report::build(
+            &cli,
+            chrono_tz::UTC,
+            &crate::model::Scan::default(),
+            None,
+            chrono::Utc::now(),
+        )
+        .unwrap();
+        report.rows.push(crate::report::Row {
+            dimensions: [
+                ("agent".into(), "claude-code".into()),
+                ("model".into(), "deepseek-v4.1-flash".into()),
+            ]
+            .into(),
+            counts: Counts {
+                input: 848_000_000,
+                cached: 841_300_000,
+                output: 2_200_000,
+                total: 850_200_000,
+                cost_usd: Some(Decimal::new(688_854, 4)),
+                modes: ["regular".into()].into(),
+                ..Default::default()
+            },
+        });
+        report.totals = report.rows[0].counts.clone();
+        report.totals.assumed_events = 1;
+        let style = Style::new(&cli, false);
+        for (width, detailed) in [(78, true), (73, true), (72, false), (60, false)] {
+            let view = view(&cli, &report, &style, width, false);
+            let header = view
+                .header
+                .iter()
+                .find(|line| line.starts_with("Model "))
+                .unwrap();
+            for column in ["Input", "Cached", "Output"] {
+                assert_eq!(header.contains(column), detailed, "{width}: {header}");
+            }
+            assert!(header.contains("Est. USD"), "{width}: {header}");
+            assert!(view.footer.iter().any(|line| line.ends_with("$68.8854*")));
+            for line in view.header.iter().chain(&view.body).chain(&view.footer) {
+                assert!(line.width() <= width, "{width}: {line}");
+            }
+        }
+    }
+
     #[test]
     fn monitor_groups_models_and_indents_independent_activity() {
         let mut cli = Cli::parse_from(["agent-usage", "monitor", "--no-cost", "--color", "never"]);
