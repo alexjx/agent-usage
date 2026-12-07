@@ -589,6 +589,11 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
             }
             text(&mut h, style, "accent", &delta, width);
         }
+        let name_width = m
+            .agent_activity
+            .iter()
+            .map(|a| a.agent.display_name().len())
+            .fold(6, usize::max);
         let token_width = m
             .agent_activity
             .iter()
@@ -596,8 +601,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
             .max()
             .unwrap_or(1);
         for agent in &m.agent_activity {
-            let agent_id = agent.agent.to_string();
-            let name = agent_name(&agent_id);
+            let name = agent.agent.display_name();
             let unavailable = !report.sources.is_empty()
                 && report
                     .sources
@@ -630,15 +634,20 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                         .unwrap_or("n/a USD".into()),
                 );
             }
-            let prefix = format!("  {name:<6}  ");
-            let available = width.saturating_sub(prefix.len()).max(1);
-            for (index, line) in wrap(&metrics.join(" / "), available).iter().enumerate() {
+            let prefix = format!("  {name:<name_width$}  ");
+            let metrics = metrics.join(" / ");
+            let role = if agent.agent == AgentKind::Codex {
+                "codex"
+            } else {
+                "claude"
+            };
+            if width <= prefix.len() {
+                text(&mut h, style, role, &format!("  {name}  {metrics}"), width);
+                continue;
+            }
+            for (index, line) in wrap(&metrics, width - prefix.len()).iter().enumerate() {
                 h.push(style.paint(
-                    if agent.agent == crate::model::AgentKind::Codex {
-                        "codex"
-                    } else {
-                        "claude"
-                    },
+                    role,
                     format!(
                         "{}{line}",
                         if index == 0 {
@@ -1592,6 +1601,55 @@ mod regression_tests {
                 .chain(&v.footer)
                 .all(|line| line.width() <= width));
         }
+    }
+
+    #[test]
+    fn monitor_aligns_interval_metrics_for_all_agents() {
+        let cli = Cli::parse_from(["agent-usage", "monitor", "--color", "never"]);
+        let scan = Scan {
+            sources: [
+                AgentKind::Codex,
+                AgentKind::ClaudeCode,
+                AgentKind::Antigravity,
+            ]
+            .into_iter()
+            .map(|agent| crate::model::SourceStatus {
+                name: agent.to_string(),
+                agent,
+                root: "/unused".into(),
+                readable: true,
+                last_success: None,
+                error: None,
+                capability: crate::model::QuotaCapability::Unsupported,
+                coverage: Default::default(),
+                pricing_provider: None,
+            })
+            .collect(),
+            ..Default::default()
+        };
+        let mut report =
+            report::build(&cli, chrono_tz::UTC, &scan, None, chrono::Utc::now()).unwrap();
+        report.monitor = Some(crate::monitor::Tracker::new(&scan, &report, true).info(0));
+        let lines = linear(&cli, &report, 80, false);
+        let start = lines
+            .iter()
+            .position(|line| line == "Interval (2s):")
+            .unwrap()
+            + 1;
+        assert_eq!(
+            &lines[start..start + 3],
+            [
+                "  Codex        +0 tokens / +0 output / +0.0000 USD",
+                "  Claude       +0 tokens / +0 output / +0.0000 USD",
+                "  Antigravity  +0 tokens / +0 output / +0.0000 USD",
+            ]
+        );
+        let narrow = linear(&cli, &report, 36, false);
+        let continuation_lines: Vec<_> = narrow
+            .iter()
+            .filter(|line| line.contains("+0.0000 USD"))
+            .collect();
+        assert_eq!(continuation_lines, ["                / +0.0000 USD"; 3]);
     }
 
     #[test]
