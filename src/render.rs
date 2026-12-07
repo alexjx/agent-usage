@@ -398,7 +398,7 @@ fn summary_lines(
                 .join(" / ")
         } else {
             let mut detail = format!(
-                "{} reqs / {} tokens",
+                "Reqs {} / {} tokens",
                 counts.events,
                 number(counts.total, cli.exact)
             );
@@ -715,7 +715,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
         if cli.wide && detailed {
             labels.extend(["Reason", "Cache write", "Sessions"]);
         }
-        labels.extend(["reqs", "Total"]);
+        labels.extend(["Reqs", "Total"]);
         if !cli.no_cost {
             labels.push("Est. USD");
         }
@@ -839,9 +839,9 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                 if cli.wide {
                     "Group / Usage"
                 } else if cli.no_cost {
-                    "Group / Mode / reqs / Total"
+                    "Group / Mode / Reqs / Total"
                 } else {
-                    "Group / Mode / reqs / Total / Est. USD"
+                    "Group / Mode / Reqs / Total / Est. USD"
                 },
                 width,
             );
@@ -980,7 +980,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                         .join(" / ")
                 } else {
                     format!(
-                        "{} / {} reqs / {} tokens",
+                        "{} / Reqs {} / {} tokens",
                         mode_label(&row.counts),
                         row.counts.events,
                         number(row.counts.total, cli.exact)
@@ -1679,7 +1679,7 @@ mod regression_tests {
             assert!(body.contains("Input"));
             assert!(body.contains("Reason"));
             assert!(body.contains("Sessions"));
-            assert!(body.contains("reqs"));
+            assert!(body.contains("Reqs"));
             assert!(v
                 .header
                 .iter()
@@ -1736,7 +1736,7 @@ mod agent_layout_tests {
             for column in ["Input", "Cached", "Output"] {
                 assert_eq!(header.contains(column), detailed, "{width}: {header}");
             }
-            let reqs_end = header.find("reqs").unwrap() + "reqs".len();
+            let reqs_end = header.find("Reqs").unwrap() + "Reqs".len();
             let row = view
                 .body
                 .iter()

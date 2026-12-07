@@ -200,7 +200,7 @@ agent-usage models --all --group-by agent,provider,model
 
 Daily reports show each date once. Every table ends with a **Total** for the full selection. Each date section ends with a **Subtotal**; monthly sections get their own subtotal. Session counts are unique within each period. JSON exposes subtotals in a separate array; CSV keeps only data rows so aggregates are not counted twice.
 
-The `reqs` column in usage reports and monitor counts deduplicated request usage records in the selection. Older Codex logs can combine multiple requests in a single usage record.
+The `Reqs` column in usage reports and monitor counts deduplicated request usage records in the selection. Older Codex logs can combine multiple requests in a single usage record.
 
 Custom grouping may deliberately combine agents or providers; the row's `agents` and `providers` membership sets make that unambiguous in JSON and CSV.
 
