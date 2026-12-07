@@ -293,7 +293,7 @@ fn values(counts: &Counts, cli: &Cli, detailed: bool) -> Vec<String> {
         ));
         out.push(counts.sessions.to_string());
     }
-    out.push(number(counts.total, cli.exact));
+    out.extend([counts.events.to_string(), number(counts.total, cli.exact)]);
     if !cli.no_cost {
         out.push(format!(
             "{}{}",
@@ -397,7 +397,11 @@ fn summary_lines(
                 .collect::<Vec<_>>()
                 .join(" / ")
         } else {
-            let mut detail = format!("{} tokens", number(counts.total, cli.exact));
+            let mut detail = format!(
+                "{} reqs / {} tokens",
+                counts.events,
+                number(counts.total, cli.exact)
+            );
             if !cli.no_cost {
                 detail.push_str(&format!(" / {}", cells.last().unwrap()));
             }
@@ -711,7 +715,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
         if cli.wide && detailed {
             labels.extend(["Reason", "Cache write", "Sessions"]);
         }
-        labels.push("Total");
+        labels.extend(["reqs", "Total"]);
         if !cli.no_cost {
             labels.push("Est. USD");
         }
@@ -835,9 +839,9 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                 if cli.wide {
                     "Group / Usage"
                 } else if cli.no_cost {
-                    "Group / Mode / Total"
+                    "Group / Mode / reqs / Total"
                 } else {
-                    "Group / Mode / Total / Est. USD"
+                    "Group / Mode / reqs / Total / Est. USD"
                 },
                 width,
             );
@@ -976,8 +980,9 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                         .join(" / ")
                 } else {
                     format!(
-                        "{} / {} tokens",
+                        "{} / {} reqs / {} tokens",
                         mode_label(&row.counts),
+                        row.counts.events,
                         number(row.counts.total, cli.exact)
                     )
                 };
@@ -1674,6 +1679,7 @@ mod regression_tests {
             assert!(body.contains("Input"));
             assert!(body.contains("Reason"));
             assert!(body.contains("Sessions"));
+            assert!(body.contains("reqs"));
             assert!(v
                 .header
                 .iter()
@@ -1711,6 +1717,7 @@ mod agent_layout_tests {
                 cached: 841_300_000,
                 output: 2_200_000,
                 total: 850_200_000,
+                events: 1234,
                 cost_usd: Some(Decimal::new(688_854, 4)),
                 modes: ["regular".into()].into(),
                 ..Default::default()
@@ -1719,7 +1726,7 @@ mod agent_layout_tests {
         report.totals = report.rows[0].counts.clone();
         report.totals.assumed_events = 1;
         let style = Style::new(&cli, false);
-        for (width, detailed) in [(78, true), (73, true), (72, false), (60, false)] {
+        for (width, detailed) in [(80, true), (79, true), (78, false), (60, false)] {
             let view = view(&cli, &report, &style, width, false);
             let header = view
                 .header
@@ -1729,6 +1736,13 @@ mod agent_layout_tests {
             for column in ["Input", "Cached", "Output"] {
                 assert_eq!(header.contains(column), detailed, "{width}: {header}");
             }
+            let reqs_end = header.find("reqs").unwrap() + "reqs".len();
+            let row = view
+                .body
+                .iter()
+                .find(|line| line.trim_start().starts_with("deepseek-v4.1-flash"))
+                .unwrap();
+            assert_eq!(&row[reqs_end - 4..reqs_end], "1234");
             assert!(header.contains("Est. USD"), "{width}: {header}");
             assert!(view.footer.iter().any(|line| line.ends_with("$68.8854*")));
             for line in view.header.iter().chain(&view.body).chain(&view.footer) {

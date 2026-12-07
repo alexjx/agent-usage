@@ -200,6 +200,8 @@ agent-usage models --all --group-by agent,provider,model
 
 Daily reports show each date once. Every table ends with a **Total** for the full selection. Each date section ends with a **Subtotal**; monthly sections get their own subtotal. Session counts are unique within each period. JSON exposes subtotals in a separate array; CSV keeps only data rows so aggregates are not counted twice.
 
+The `reqs` column in usage reports and monitor counts deduplicated request usage records in the selection. Older Codex logs can combine multiple requests in a single usage record.
+
 Custom grouping may deliberately combine agents or providers; the row's `agents` and `providers` membership sets make that unambiguous in JSON and CSV.
 
 ### Display and navigation
@@ -304,6 +306,8 @@ agent-usage monitor --format jsonl --frames 5 > live.jsonl
 Reports and conversations use `schema_version = 2`. Source records include `agent`, quota `capability`, and local `coverage`. Rows include the requested dimensions and qualified session selectors. Counts include `agents` and `providers` membership sets; token meanings are unchanged. Structural monitor data uses `{ "session": { "agent", "native_id", "execution_id" }, … }` records rather than object keys, and `agent_activity` carries each agent's independent history.
 
 CSV v2 prepends `schema_version`, `agent`, and `provider`, and adds JSON-encoded `agents` and `providers` columns. A grouped value is empty when the row aggregates across that dimension. Totals, subtotals, and diagnostics never appear as CSV data rows.
+
+CSV exports request counts as `reqs`. JSON and JSONL expose the same count as `events`.
 
 Redirected monitoring defaults to JSONL. Each line is a **complete snapshot**, so do not sum snapshots together. `--frames N` stops after N snapshots, including startup. Diagnostics go to stderr.
 

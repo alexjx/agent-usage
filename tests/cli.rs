@@ -766,17 +766,21 @@ fn independent_accounting_ledger_reconciles_copies_mirrors_groupings_and_exact_c
     let mut csv = csv::Reader::from_reader(output.stdout.as_slice());
     let headers = csv.headers().unwrap().clone();
     let total_column = headers.iter().position(|h| h == "total").unwrap();
+    let reqs_column = headers.iter().position(|h| h == "reqs").unwrap();
     let cost_column = headers.iter().position(|h| h == "cost_usd").unwrap();
     let mut total = 0;
+    let mut reqs = 0;
     let mut cost = Decimal::ZERO;
     for record in csv.records() {
         let record = record.unwrap();
         total += record[total_column].parse::<u64>().unwrap();
+        reqs += record[reqs_column].parse::<usize>().unwrap();
         if !record[cost_column].is_empty() {
             cost += Decimal::from_str(&record[cost_column]).unwrap();
         }
     }
     assert_eq!(total, 305950);
+    assert_eq!(reqs, requests.len());
     assert_eq!(cost, Decimal::from_str("0.46314").unwrap());
 }
 
@@ -1892,6 +1896,11 @@ fn human_reports_end_with_full_selection_totals_and_partial_cost_markers() {
         success(&output);
         no_ansi(&output.stdout);
         let text = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            text.lines()
+                .any(|line| line.split_whitespace().any(|cell| cell == "reqs")),
+            "{command}: {text}"
+        );
         let total = text
             .lines()
             .find(|line| line.starts_with("Total "))
@@ -1901,7 +1910,7 @@ fn human_reports_end_with_full_selection_totals_and_partial_cost_markers() {
         let cells: Vec<_> = total.split_whitespace().collect();
         assert_eq!(
             cells,
-            vec!["Total", "102,000", "60,000", "20,500", "122,500", "$0.2860*"],
+            ["Total", "102,000", "60,000", "20,500", "2", "122,500", "$0.2860*"],
             "{command}: {text}"
         );
         assert!(text.rfind("\nTotal ").unwrap() > text.rfind("unpriced-model").unwrap());
@@ -1930,7 +1939,7 @@ fn human_reports_end_with_full_selection_totals_and_partial_cost_markers() {
             .unwrap()
             .split_whitespace()
             .collect::<Vec<_>>(),
-        vec!["Total", "0", "0", "0", "0"]
+        ["Total", "0", "0", "0", "0", "0"]
     );
 }
 
@@ -2326,14 +2335,14 @@ fn human_date_subtotals_follow_each_period_and_keep_wide_alignment_and_csv_rows(
         assert_eq!(
             subtotals[0].split_whitespace().collect::<Vec<_>>(),
             [
-                "Subtotal", "310,000", "165,000", "31,000", "15,500", "0", "2", "341,000",
+                "Subtotal", "310,000", "165,000", "31,000", "15,500", "0", "2", "3", "341,000",
                 "$0.9480"
             ],
             "{text}"
         );
         assert_eq!(
             subtotals[1].split_whitespace().collect::<Vec<_>>(),
-            ["Subtotal", "5,000", "1,000", "800", "400", "0", "2", "5,800", "$0.0071*"],
+            ["Subtotal", "5,000", "1,000", "800", "400", "0", "2", "3", "5,800", "$0.0071*"],
             "{text}"
         );
         let positions: Vec<_> = text
@@ -2358,7 +2367,10 @@ fn human_date_subtotals_follow_each_period_and_keep_wide_alignment_and_csv_rows(
         );
         assert_eq!(
             total.split_whitespace().collect::<Vec<_>>(),
-            ["Total", "315,000", "166,000", "31,800", "15,900", "0", "2", "346,800", "$0.9551*"],
+            [
+                "Total", "315,000", "166,000", "31,800", "15,900", "0", "2", "6", "346,800",
+                "$0.9551*"
+            ],
             "{text}"
         );
         let cost_column = text
@@ -2501,10 +2513,10 @@ fn stacked_date_subtotals_remain_complete_after_wrapped_long_model_rows() {
         .filter_map(|(i, line)| (line.trim() == "Subtotal").then_some(i))
         .collect();
     assert_eq!(positions.len(), 2, "{text}");
-    assert_eq!(lines[positions[0] + 1], "115 tokens", "{text}");
-    assert_eq!(lines[positions[1] + 1], "220 tokens", "{text}");
+    assert_eq!(lines[positions[0] + 1], "1 reqs / 115 tokens", "{text}");
+    assert_eq!(lines[positions[1] + 1], "1 reqs / 220 tokens", "{text}");
     assert_eq!(lines[lines.len() - 2], "Total", "{text}");
-    assert_eq!(lines.last(), Some(&"335 tokens"), "{text}");
+    assert_eq!(lines.last(), Some(&"2 reqs / 335 tokens"), "{text}");
 }
 
 #[test]

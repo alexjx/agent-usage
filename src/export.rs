@@ -57,6 +57,7 @@ pub fn csv(report: &Report, out: impl Write) -> Result<()> {
         "cache_write",
         "output",
         "reasoning",
+        "reqs",
         "total",
         "sessions",
         "cost_usd",
@@ -95,6 +96,7 @@ pub fn csv(report: &Report, out: impl Write) -> Result<()> {
             c.cache_write.to_string(),
             c.output.to_string(),
             c.reasoning.to_string(),
+            c.events.to_string(),
             c.total.to_string(),
             c.sessions.to_string(),
             c.cost_usd
