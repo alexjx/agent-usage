@@ -361,12 +361,16 @@ fn source_and_timezone_configuration_remain_persistent_per_profile() {
         let config = fs::read_to_string(&f.config).unwrap();
         fs::write(&f.config, format!("timezone = '{timezone}'\n{config}")).unwrap();
         f.filtered_daily();
+        let expected_root = fs::canonicalize(f.root()).unwrap();
         for _ in 0..2 {
             let report = f.report(&["--format", "json", "--no-cost"]);
             assert_eq!(report["kind"], "Daily");
             assert_eq!(report["period"]["timezone"], timezone);
             assert_eq!(report["sources"][0]["name"], name);
-            assert_eq!(report["sources"][0]["root"], f.root());
+            assert_eq!(
+                report["sources"][0]["root"],
+                json!(expected_root.to_string_lossy())
+            );
             assert!(report["rows"]
                 .as_array()
                 .unwrap()

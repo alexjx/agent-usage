@@ -1564,6 +1564,7 @@ pub(crate) fn reconcile(
         events,
         message_timings,
         observed_event_ids,
+        event_aliases: BTreeMap::new(),
         sessions,
         coverage: diagnostics.global,
         source_coverage: diagnostics.per_source,

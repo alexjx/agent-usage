@@ -66,7 +66,7 @@ impl Period {
         };
         Ok(Self {
             basis: if default_daily {
-                if agents.contains(&AgentKind::ClaudeCode) {
+                if agents.iter().any(|agent| *agent != AgentKind::Codex) {
                     if agents.len() > 1 {
                         "last_7_days_multi_agent"
                     } else {
@@ -110,7 +110,7 @@ impl Period {
         agents: &BTreeSet<AgentKind>,
     ) -> Result<Self> {
         let mut period = Self::make(cli, tz, now, agents)?;
-        // Quota-relative defaults are a Codex capability only. A Claude source,
+        // Quota-relative defaults are a Codex capability only. Another agent,
         // even one with no events, keeps the combined range at seven days.
         if !cli.default_daily_period() || agents.iter().any(|agent| *agent != AgentKind::Codex) {
             return Ok(period);
@@ -1114,7 +1114,9 @@ mod tests {
             error: None,
             capability: match agent {
                 AgentKind::Codex => crate::model::QuotaCapability::RecordedSnapshots,
-                AgentKind::ClaudeCode => crate::model::QuotaCapability::Unsupported,
+                AgentKind::ClaudeCode | AgentKind::Antigravity => {
+                    crate::model::QuotaCapability::Unsupported
+                }
             },
             coverage: Coverage::default(),
             pricing_provider: None,

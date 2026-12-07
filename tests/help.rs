@@ -56,6 +56,7 @@ fn every_help_path_has_examples_and_action_specific_options() {
         vec!["session"],
         vec!["monitor"],
         vec!["sources"],
+        vec!["quota"],
         vec!["pricing"],
         vec!["doctor"],
         vec!["sources", "set"],
@@ -117,6 +118,9 @@ fn every_help_path_has_examples_and_action_specific_options() {
         "{set}"
     );
     assert!(help(&["pricing"]).contains("--pricing-file"));
+    let quota = help(&["quota"]);
+    assert!(quota.contains("--agent agy") && quota.contains("--format"));
+    assert!(!quota.contains("--root"));
 }
 
 #[test]

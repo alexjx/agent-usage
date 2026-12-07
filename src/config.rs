@@ -213,8 +213,7 @@ impl Config {
                 existing.kind = kind.to_owned();
             }
         } else {
-            let agent = agent
-                .ok_or_else(|| anyhow!("New source {name:?} requires --agent codex|claude-code"))?;
+            let agent = agent.ok_or_else(|| anyhow!("New source {name:?} requires --agent"))?;
             let kind = kind
                 .ok_or_else(|| anyhow!("New source {name:?} requires --kind wsl|windows|linux"))?;
             updated.sources.push(Source {
@@ -317,11 +316,12 @@ impl Config {
         }
         let mut selected = if !roots.is_empty() {
             if requested.len() > 1 {
-                bail!("--root requires one --agent value (codex or claude-code)");
+                bail!("--root requires one --agent value");
             }
-            let agent = agents.first().copied().ok_or_else(|| {
-                anyhow!("--root requires --agent codex|claude-code so the layout is known")
-            })?;
+            let agent = agents
+                .first()
+                .copied()
+                .ok_or_else(|| anyhow!("--root requires --agent so the layout is known"))?;
             roots
                 .iter()
                 .enumerate()
@@ -363,7 +363,7 @@ impl Config {
             }
             selected
         } else {
-            implicit_sources(&[])?
+            implicit_sources(agents)?
         };
         if !requested.is_empty() {
             selected.retain(|source| requested.contains(&source.agent));
@@ -562,23 +562,20 @@ pub fn native_kind() -> String {
     }
 }
 
-fn env_root(agent: AgentKind) -> (&'static str, &'static str) {
-    match agent {
-        AgentKind::Codex => ("CODEX_HOME", ".codex"),
-        AgentKind::ClaudeCode => ("CLAUDE_CONFIG_DIR", ".claude"),
-    }
-}
+const NATIVE_TRANSCRIPT_ROOTS: [(AgentKind, &str, &str); 2] = [
+    (AgentKind::Codex, "CODEX_HOME", ".codex"),
+    (AgentKind::ClaudeCode, "CLAUDE_CONFIG_DIR", ".claude"),
+];
 
 /// Native implicit roots. An explicit environment root is retained even when it
 /// is currently unreadable; a missing conventional default is skipped.
 fn implicit_sources(agents: &[AgentKind]) -> Result<Vec<Source>> {
     let requested: BTreeSet<AgentKind> = agents.iter().copied().collect();
     let mut sources = Vec::new();
-    for agent in [AgentKind::Codex, AgentKind::ClaudeCode] {
+    for (agent, variable, default) in NATIVE_TRANSCRIPT_ROOTS {
         if !requested.is_empty() && !requested.contains(&agent) {
             continue;
         }
-        let (variable, default) = env_root(agent);
         let root = if let Some(root) = env::var_os(variable).filter(|root| !root.is_empty()) {
             normalize_path(Path::new(&root))?
         } else {
@@ -597,14 +594,45 @@ fn implicit_sources(agents: &[AgentKind]) -> Result<Vec<Source>> {
             pricing_provider: None,
         });
     }
+    if requested.is_empty() || requested.contains(&AgentKind::Antigravity) {
+        sources.extend(antigravity_roots(&home_dir()?, &native_kind(), "", true));
+    }
     Ok(sources)
 }
 
-/// Discover accessible Windows candidates on WSL, without selecting or saving them.
+fn antigravity_roots(home: &Path, kind: &str, name_prefix: &str, enabled: bool) -> Vec<Source> {
+    [
+        ("antigravity-app", "antigravity"),
+        ("antigravity-cli", "antigravity-cli"),
+        ("antigravity-ide", "antigravity-ide"),
+    ]
+    .into_iter()
+    .filter_map(|(name, directory)| {
+        let root = home.join(".gemini").join(directory);
+        if !root.join("conversations").is_dir() {
+            return None;
+        }
+        Some(Source {
+            name: format!("{name_prefix}{name}"),
+            agent: AgentKind::Antigravity,
+            kind: kind.into(),
+            root: normalize_path(&root).ok()?,
+            enabled,
+            pricing_provider: None,
+        })
+    })
+    .collect()
+}
+
+/// Discover native Antigravity roots and accessible Windows candidates on WSL.
 /// Windows UNC roots are explicit: probing a stopped distribution can wake it up.
 pub fn candidates() -> Vec<Source> {
-    if native_kind() != "wsl" {
-        return Vec::new();
+    let kind = native_kind();
+    let native = home_dir()
+        .map(|home| antigravity_roots(&home, &kind, "", false))
+        .unwrap_or_default();
+    if kind != "wsl" {
+        return native;
     }
     let mut mounts = BTreeSet::new();
     if let Ok(contents) = fs::read_to_string("/proc/mounts") {
@@ -642,8 +670,7 @@ pub fn candidates() -> Vec<Source> {
                     }
                 })
                 .collect::<String>();
-            for agent in [AgentKind::Codex, AgentKind::ClaudeCode] {
-                let (_, default) = env_root(agent);
+            for (agent, _, default) in NATIVE_TRANSCRIPT_ROOTS {
                 let root = profile.path().join(default);
                 if !root.is_dir() {
                     continue;
@@ -663,12 +690,23 @@ pub fn candidates() -> Vec<Source> {
                     pricing_provider: None,
                 });
             }
+            result.extend(
+                antigravity_roots(
+                    &profile.path(),
+                    "windows",
+                    &format!("windows-{label}-"),
+                    false,
+                )
+                .into_iter()
+                .filter(|source| seen.insert((source.agent, source.root.clone()))),
+            );
         }
     }
     result.sort_by(|a, b| a.root.cmp(&b.root).then(a.agent.cmp(&b.agent)));
     if result.len() == 1 {
         result[0].name = format!("windows-{}", result[0].agent);
     }
+    result.extend(native);
     result
 }
 
@@ -997,7 +1035,10 @@ mod tests {
         )
         .unwrap();
         let config = Config::load(&path).unwrap();
-        assert_eq!(config.sources[0].root, dir.path().join("sessions-root"));
+        assert_eq!(
+            config.sources[0].root,
+            dir.path().canonicalize().unwrap().join("sessions-root")
+        );
         assert!(config.sources[0].enabled);
     }
 

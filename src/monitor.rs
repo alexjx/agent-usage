@@ -84,11 +84,7 @@ fn agent_costs(report: &Report) -> BTreeMap<AgentKind, Decimal> {
         .collect();
     for row in &report.rows {
         if let (Some(agent), Some(cost)) = (
-            row.dimensions.get("agent").and_then(|s| match s.as_str() {
-                "codex" => Some(AgentKind::Codex),
-                "claude-code" => Some(AgentKind::ClaudeCode),
-                _ => None,
-            }),
+            row.dimensions.get("agent").and_then(|s| s.parse().ok()),
             row.counts.cost_usd,
         ) {
             *costs.entry(agent).or_default() += cost;
@@ -652,7 +648,11 @@ impl Tracker {
         let mut agent_totals = BTreeMap::<AgentKind, AgentTokens>::new();
         let mut late = 0;
         for e in &scan.events {
-            let new = self.seen.insert(e.id.clone());
+            let known_alias = scan
+                .event_aliases
+                .get(&e.id)
+                .is_some_and(|aliases| aliases.iter().any(|alias| self.seen.contains(alias)));
+            let new = self.seen.insert(e.id.clone()) && !known_alias;
             if !report::matches(cli, &report.period, e, &selection) {
                 continue;
             }
@@ -781,11 +781,7 @@ impl Tracker {
             .iter()
             .filter(|row| row.counts.unpriced_tokens > 0 || row.counts.assumed_events > 0)
             .flat_map(|row| row.counts.agents.iter())
-            .filter_map(|s| match s.as_str() {
-                "codex" => Some(AgentKind::Codex),
-                "claude-code" => Some(AgentKind::ClaudeCode),
-                _ => None,
-            })
+            .filter_map(|s| s.parse().ok())
             .collect();
         let costs = agent_costs(report);
         for agent in agent_totals.keys() {
@@ -802,10 +798,8 @@ impl Tracker {
         }
         for row in &report.rows {
             if row.counts.unpriced_tokens > 0 && row.counts.priced_tokens == 0 {
-                let agent = match row.dimensions.get("agent").map(String::as_str) {
-                    Some("codex") => AgentKind::Codex,
-                    Some("claude-code") => AgentKind::ClaudeCode,
-                    _ => continue,
+                let Some(agent) = row.dimensions.get("agent").and_then(|s| s.parse().ok()) else {
+                    continue;
                 };
                 if costs.get(&agent).is_none_or(|cost| cost.is_zero()) {
                     self.agent_cost_window.insert(agent, None);

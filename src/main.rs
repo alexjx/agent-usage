@@ -1,9 +1,9 @@
 use agent_usage::{
-    cancel,
+    antigravity_quota, cancel,
     cli::{Cli, Command, Format, SourceCommand},
     config::{self, Config},
     conversation_ui, export,
-    model::{Scan, Source},
+    model::{AgentKind, Scan, Source},
     monitor::Tracker,
     pricing::Pricer,
     reader::Reader,
@@ -54,13 +54,37 @@ fn main() {
     if let Err(error) = ctrlc::set_handler(move || signal.store(true, Ordering::Relaxed)) {
         fail(error.into(), 1);
     }
-    let path = config::config_path(cli.config.as_deref()).unwrap_or_else(|e| fail(e, 2));
     if cli.conversation && !cli.conversation() {
         fail(
             anyhow::anyhow!("--conversation requires session SESSION_ID"),
             2,
         );
     }
+    if matches!(cli.command, Some(Command::Quota)) {
+        if cli.agents != [AgentKind::Antigravity] {
+            fail(
+                anyhow::anyhow!("quota requires --agent antigravity (or agy)"),
+                2,
+            );
+        }
+        if !cli.roots.is_empty() || !cli.sources.is_empty() {
+            fail(
+                anyhow::anyhow!(
+                    "quota uses the current Antigravity CLI account; omit --source and --root"
+                ),
+                2,
+            );
+        }
+        let format = cli.format.unwrap_or(Format::Table);
+        if !matches!(format, Format::Table | Format::Json) {
+            fail(anyhow::anyhow!("quota supports --format table or json"), 2);
+        }
+        if let Err(error) = antigravity_quota::run(format, &stopped) {
+            fail(error, 1);
+        }
+        return;
+    }
+    let path = config::config_path(cli.config.as_deref()).unwrap_or_else(|e| fail(e, 2));
     let mut config = Config::load(&path).unwrap_or_else(|e| fail(e, 2));
     if matches!(cli.command, Some(Command::Sources { .. })) {
         if let Err(error) = source_command(&cli, &mut config, &path) {
@@ -237,6 +261,15 @@ fn pricing_command(cli: &Cli) -> Result<()> {
         "Pricing / verified {} / USD per 1M tokens",
         metadata["verified"].as_str().unwrap_or("unknown")
     );
+    for (provider, date) in metadata["provider_verified"]
+        .as_object()
+        .into_iter()
+        .flatten()
+    {
+        if let Some(date) = date.as_str() {
+            println!("{provider} rates verified {date}");
+        }
+    }
     println!(
         "{:<22} {:<10} {:<16} {:>10} {:>10} {:>10}  Dates",
         "Model", "Tier", "Request input", "Input", "Cached", "Output"

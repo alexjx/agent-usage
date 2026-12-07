@@ -2038,7 +2038,8 @@ fn listed_implicit_native_source_can_be_enabled_and_disabled() {
         .iter()
         .find(|source| source["agent"] == "codex")
         .expect("implicit codex source");
-    assert_eq!(codex["root"], json!(f.root.to_string_lossy()));
+    let expected_root = f.root.canonicalize().unwrap();
+    assert_eq!(codex["root"], json!(expected_root.to_string_lossy()));
     let name = codex["name"].as_str().unwrap();
     let enabled = f
         .command()

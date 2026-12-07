@@ -812,6 +812,7 @@ pub(crate) fn reconcile(
         events,
         message_timings,
         observed_event_ids,
+        event_aliases: BTreeMap::new(),
         sessions,
         coverage: diagnostics.global,
         source_coverage: diagnostics.per_source,
@@ -935,7 +936,7 @@ mod tests {
         let first = request_fragment("msg-a", "req-a", "2026-11-01T10:00:01Z", 100);
         let last = request_fragment("msg-a", "req-a", "2026-11-01T10:00:04Z", 100);
         // Out-of-order records converge once both parts of the join are present.
-        ingest_requests(&mut local, &[first.clone()]);
+        ingest_requests(&mut local, std::slice::from_ref(&first));
         assert!(reconcile_requests(&[&local]).message_timings.is_empty());
         ingest_requests(&mut local, &[start.clone(), last]);
 

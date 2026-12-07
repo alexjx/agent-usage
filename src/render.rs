@@ -1,16 +1,13 @@
 use crate::{
     cli::{Cli, Color, Theme},
+    model::AgentKind,
     report::{Counts, Report},
 };
 use rust_decimal::{Decimal, RoundingStrategy};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 fn agent_name(agent: &str) -> &str {
-    match agent {
-        "codex" => "Codex",
-        "claude-code" => "Claude",
-        _ => agent,
-    }
+    agent.parse().map(AgentKind::display_name).unwrap_or(agent)
 }
 fn row_label(row: &crate::report::Row, grouped: bool) -> String {
     if !grouped {
@@ -317,6 +314,11 @@ fn mode_label(counts: &Counts) -> &str {
         Some("flex") => "Flex",
         Some("ultrafast") => "Ultrafast",
         Some("batch") => "Batch",
+        _ if counts.agents.len() == 1
+            && counts.agents.contains(AgentKind::Antigravity.as_str()) =>
+        {
+            ""
+        }
         _ => "Unknown",
     }
 }
@@ -777,16 +779,25 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
             format!("Unpriced: {} tokens",number(report.totals.unpriced_tokens,cli.exact)),
             format!("Data warnings: {} / Pending: {}",report.coverage.malformed+report.coverage.conflicts+report.coverage.uncertain,report.coverage.pending),
             format!("Pricing assumptions: {}",report.totals.assumed_events)];
-        if includes_claude(report) {
-            details.push("Daily defaults to Last 7 days when Claude is selected. Explicit dates override this.".into());
+        if report
+            .sources
+            .iter()
+            .any(|source| source.agent != AgentKind::Codex)
+        {
+            details.push("Daily defaults to Last 7 days when Claude or Antigravity is selected. Explicit dates override this.".into());
         } else {
             details.push("Daily defaults to the most recent reset (including short-term quotas) found in already loaded logs. ~ marks an inferred reset; unavailable, expired, or conflicting reset data falls back to seven days. Explicit dates override this. File discovery is never expanded for quotas.".into());
+        }
+        if !includes_claude(report)
+            && (!report.quotas.is_empty()
+                || report
+                    .sources
+                    .iter()
+                    .any(|source| source.agent == AgentKind::Codex))
+        {
             for quota in &report.quotas {
                 details.push(format!("Quota {}/{}/{}: {}% used; reset {}; updated {}; forecast {} (input+output tokens).", quota.source, quota.limit_id, quota.bucket, quota.used_percent, quota.next_reset.with_timezone(&tz).to_rfc3339(), quota.observed_at.with_timezone(&tz).to_rfc3339(), quota.forecast_status));
             }
-        }
-
-        if !includes_claude(report) {
             details.push("Quota forecasts cover each source's locally observed workload, independently of report filters. ~ tokens left means estimated input+output tokens, not an entitlement. Forecasts use up to 60 minutes of quota changes, require at least 2 minutes and 2 percentage points, and stop after 5 minutes without an update or when data/mix is unreliable. Usage elsewhere may consume quota without appearing in these logs. Sources are kept separate because logs do not identify the account.".into());
         }
         if matches!(cli.command, Some(crate::cli::Command::Sessions)) {
@@ -975,13 +986,19 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                     titles
                         .iter()
                         .zip(values(&row.counts, cli, true))
+                        .filter(|(_, value)| !value.is_empty())
                         .map(|(label, value)| format!("{label} {value}"))
                         .collect::<Vec<_>>()
                         .join(" / ")
                 } else {
+                    let mode = mode_label(&row.counts);
+                    let prefix = if mode.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{mode} / ")
+                    };
                     format!(
-                        "{} / Reqs {} / {} tokens",
-                        mode_label(&row.counts),
+                        "{prefix}Reqs {} / {} tokens",
                         row.counts.events,
                         number(row.counts.total, cli.exact)
                     )
@@ -1006,7 +1023,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                 let mut line = style.paint("bold", pad(&id, id_width, false));
                 for (i, (value, w)) in vs.iter().zip(&widths).enumerate() {
                     line.push_str("  ");
-                    let role = if i == 0 && mode_label(&row.counts) == "Fast" {
+                    let role = if i == 0 && value == "Fast" {
                         "accent"
                     } else if !cli.no_cost && i == vs.len() - 1 {
                         "cost"
@@ -1864,6 +1881,52 @@ mod agent_layout_tests {
 mod report_agent_sections_tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn antigravity_unknown_mode_is_blank_in_table_and_stacked_views() {
+        for command in ["models", "monitor"] {
+            let mut cli =
+                Cli::parse_from(["agent-usage", command, "--no-cost", "--color", "never"]);
+            let mut report = crate::report::build(
+                &cli,
+                chrono_tz::UTC,
+                &crate::model::Scan::default(),
+                None,
+                chrono::Utc::now(),
+            )
+            .unwrap();
+            for (agent, model) in [("codex", "gpt-example"), ("antigravity", "gemini-example")] {
+                report.rows.push(crate::report::Row {
+                    dimensions: [
+                        ("agent".into(), agent.into()),
+                        ("model".into(), model.into()),
+                    ]
+                    .into(),
+                    counts: Counts {
+                        agents: [agent.into()].into(),
+                        modes: ["unknown".into()].into(),
+                        events: 1,
+                        total: 10,
+                        ..Default::default()
+                    },
+                });
+            }
+            for (width, wide) in [(120, false), (35, false), (35, true)] {
+                cli.wide = wide;
+                let view = view(&cli, &report, &Style::new(&cli, false), width, false);
+                let gemini = view
+                    .body
+                    .iter()
+                    .position(|line| line.trim_start().starts_with("gemini-example"))
+                    .unwrap();
+                assert!(!view.body[gemini].contains("Unknown"));
+                if width == 35 {
+                    assert!(view.body[gemini + 1].starts_with(if wide { "Input" } else { "Reqs" }));
+                }
+                assert_eq!(view.body.join("\n").matches("Unknown").count(), 1);
+            }
+        }
+    }
 
     #[test]
     fn reports_nest_agents_inside_dates_without_provider_prefixes() {

@@ -3,7 +3,7 @@
 //! Cache writes are priced per verified TTL bucket. A recorded provider always
 //! wins; a source pricing scenario is used only when the transcript did not
 //! record a provider, and that assumption is disclosed.
-use crate::model::{UsageEvent, UsageMode};
+use crate::model::{AgentKind, UsageEvent, UsageMode};
 use anyhow::{bail, Context, Result};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
@@ -90,6 +90,8 @@ struct Table {
     version: Option<String>,
     #[serde(default)]
     verified: Option<NaiveDate>,
+    #[serde(default)]
+    provider_verified: BTreeMap<String, NaiveDate>,
     #[serde(default)]
     source: Option<String>,
     rates: Vec<Rate>,
@@ -179,6 +181,13 @@ impl Rate {
 }
 
 impl Table {
+    fn verified_for(&self, provider: &str) -> Option<NaiveDate> {
+        self.provider_verified
+            .get(provider)
+            .copied()
+            .or(self.verified)
+    }
+
     fn parse(raw: &str, label: &str) -> Result<Self> {
         let mut table: Self =
             toml::from_str(raw).with_context(|| format!("invalid pricing table {label}"))?;
@@ -313,6 +322,7 @@ impl Pricer {
         json!({
             "version": self.bundled.version,
             "verified": self.bundled.verified,
+            "provider_verified": self.bundled.provider_verified,
             "source": self.bundled.source,
             "bundle_hash": blake3::hash(BUNDLE.as_bytes()).to_hex().to_string(),
             "custom_path": self.custom_path,
@@ -383,7 +393,9 @@ impl Pricer {
                 "Pricing scenario {fallback:?}: backend provider not recorded"
             ));
             fallback.to_owned()
-        } else if let Some(provider) = provider_from_model(&event.model) {
+        } else if let Some(provider) =
+            provider_from_model(&event.model).filter(|_| event.id.agent != AgentKind::Antigravity)
+        {
             assumptions.push(format!(
                 "Pricing scenario {provider:?}: backend provider not recorded, resolved from model namespace"
             ));
@@ -416,7 +428,7 @@ impl Pricer {
             },
         };
         let date = if self.current_snapshot {
-            self.bundled.verified
+            self.bundled.verified_for(&provider)
         } else {
             self.repricing
         }
@@ -454,7 +466,7 @@ impl Pricer {
             && !self.historical_only
             && self.repricing.is_none()
         {
-            if let Some(verified) = self.bundled.verified {
+            if let Some(verified) = self.bundled.verified_for(&provider) {
                 rate = self.find_rate(
                     &self.bundled,
                     &event.model,
@@ -654,6 +666,37 @@ mod tests {
             context_tokens: None,
         }
     }
+
+    #[test]
+    fn antigravity_prices_cache_reads_using_the_google_snapshot() {
+        let mut usage = event();
+        usage.id = EventKey::new(AgentKind::Antigravity, "response-1");
+        usage.session = SessionKey::main(AgentKind::Antigravity, "session");
+        usage.model = "gemini-4-hydrogen".into();
+        usage.provider = "google".into();
+        let pricer = Pricer::load_current(None).unwrap();
+        let estimate = pricer.estimate(&usage);
+        assert_eq!(estimate.cost, Some("0.2145".parse().unwrap()));
+        assert_eq!(estimate.status, "priced");
+
+        usage.model = "gemini-3.1-pro-preview".into();
+        usage.usage.cached = Some(0);
+        usage.usage.input = 200_000;
+        assert_eq!(pricer.estimate(&usage).cost, Some("0.64".parse().unwrap()));
+        usage.usage.input = 200_001;
+        assert_eq!(
+            pricer.estimate(&usage).cost,
+            Some("1.160004".parse().unwrap())
+        );
+
+        usage.provider = "unknown".into();
+        assert_eq!(pricer.estimate(&usage).status, "unpriced");
+        assert_eq!(
+            pricer.estimate_scenario(&usage, Some("google")).status,
+            "assumed"
+        );
+    }
+
     fn claude_event() -> UsageEvent {
         let mut value = event();
         value.id = EventKey::new(AgentKind::ClaudeCode, "message:m");

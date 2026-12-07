@@ -1,5 +1,6 @@
 //! Closed-enum adapter dispatch. Each agent owns its native identities and
 //! reconciliation; shared consumers see only normalized model types.
+pub(crate) mod antigravity;
 pub mod claude_code;
 pub mod claude_conversation;
 pub mod codex;
@@ -57,6 +58,7 @@ impl ParserState {
             AgentKind::ClaudeCode => {
                 Self::ClaudeCode(Box::new(claude_code::Parser::new(source, file)))
             }
+            AgentKind::Antigravity => unreachable!("Antigravity uses database snapshots"),
         }
     }
     pub fn agent(&self) -> AgentKind {
@@ -114,6 +116,7 @@ impl ParserState {
 pub enum ParsedFileSnapshot {
     Codex(Box<codex::Snapshot>),
     ClaudeCode(Box<claude_code::Snapshot>),
+    Antigravity(std::sync::Arc<antigravity::Snapshot>),
 }
 
 /// Normalized output of one agent's cross-file reconciliation.
@@ -122,6 +125,7 @@ pub struct AgentScan {
     pub events: Vec<UsageEvent>,
     pub message_timings: Vec<MessageTiming>,
     pub observed_event_ids: BTreeSet<EventKey>,
+    pub event_aliases: BTreeMap<EventKey, BTreeSet<EventKey>>,
     pub sessions: BTreeMap<SessionKey, SessionInfo>,
     pub coverage: Coverage,
     /// Diagnostics affecting a specific source. These describe source quality
@@ -133,6 +137,7 @@ pub fn discover(source: &Source, stopped: &AtomicBool) -> Result<Vec<DiscoveredF
     match source.agent {
         AgentKind::Codex => codex::discover(&source.root, stopped),
         AgentKind::ClaudeCode => claude_code::discover(&source.root, stopped),
+        AgentKind::Antigravity => unreachable!("Antigravity uses database discovery"),
     }
 }
 
@@ -145,6 +150,7 @@ pub fn reconcile(
     match agent {
         AgentKind::Codex => codex::reconcile(snapshots, stopped),
         AgentKind::ClaudeCode => claude_code::reconcile(snapshots, stopped),
+        AgentKind::Antigravity => antigravity::reconcile(snapshots, stopped),
     }
 }
 

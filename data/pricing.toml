@@ -1,7 +1,67 @@
 # USD per million tokens. Verified snapshot, not a historical tariff archive.
-version = "multi-provider-2026-11-04"
+version = "multi-provider-2026-12-07"
 verified = "2026-11-04"
-source = "https://developers.openai.com/api/docs/pricing ; https://platform.claude.com/docs/en/about-claude/pricing"
+source = "https://developers.openai.com/api/docs/pricing ; https://platform.claude.com/docs/en/about-claude/pricing ; https://ai.google.dev/gemini-api/docs/pricing"
+
+[provider_verified]
+google = "2026-12-07"
+
+[[rates]]
+id = "google-2026-12-07:gemini-4-hydrogen:standard:all"
+model = "gemini-4-hydrogen"
+provider = "google"
+from = "2026-12-07"
+until = "2026-12-07"
+input = "1.50"
+output = "7.50"
+cached = "0.075"
+source = "https://aistudio.google.com/docs/pricing#gemini-4-hydrogen"
+
+[[rates]]
+id = "google-2026-12-07:gemini-4-neon:standard:all"
+model = "gemini-4-neon"
+provider = "google"
+from = "2026-12-07"
+until = "2026-12-07"
+input = "3.00"
+output = "15.00"
+cached = "0.15"
+source = "https://aistudio.google.com/docs/pricing#gemini-4-neon"
+
+[[rates]]
+id = "google-2026-12-07:gemini-4-carbon:standard:all"
+model = "gemini-4-carbon"
+provider = "google"
+from = "2026-12-07"
+until = "2026-12-07"
+input = "4.00"
+output = "20.00"
+cached = "0.20"
+source = "https://aistudio.google.com/docs/pricing#gemini-4-carbon"
+
+[[rates]]
+id = "google-2026-12-07:gemini-3.1-pro-preview:standard:short"
+model = "gemini-3.1-pro-preview"
+provider = "google"
+from = "2026-12-07"
+until = "2026-12-07"
+max_input = 200000
+input = "2.00"
+output = "12.00"
+cached = "0.20"
+source = "https://aistudio.google.com/docs/pricing#gemini-3.1-pro-preview"
+
+[[rates]]
+id = "google-2026-12-07:gemini-3.1-pro-preview:standard:long"
+model = "gemini-3.1-pro-preview"
+provider = "google"
+from = "2026-12-07"
+until = "2026-12-07"
+min_input = 200001
+input = "4.00"
+output = "18.00"
+cached = "0.40"
+source = "https://aistudio.google.com/docs/pricing#gemini-3.1-pro-preview"
 
 [[rates]]
 id = "openai-2026-11-04:gpt-6-astra:standard:short"

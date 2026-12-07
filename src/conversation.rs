@@ -121,6 +121,9 @@ pub fn load(
     match session.agent {
         AgentKind::Codex => codex_conversation::load(sources, session, stopped),
         AgentKind::ClaudeCode => claude_conversation::load(sources, session, stopped),
+        AgentKind::Antigravity => {
+            anyhow::bail!("Conversation text is unavailable for Antigravity sessions")
+        }
     }
 }
 

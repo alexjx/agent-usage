@@ -29,18 +29,40 @@ pub enum AgentKind {
     #[default]
     Codex,
     ClaudeCode,
+    #[value(alias = "agy")]
+    Antigravity,
 }
 impl AgentKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Codex => "codex",
             Self::ClaudeCode => "claude-code",
+            Self::Antigravity => "antigravity",
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Codex => "Codex",
+            Self::ClaudeCode => "Claude",
+            Self::Antigravity => "Antigravity",
         }
     }
 }
 impl fmt::Display for AgentKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for AgentKind {
+    type Err = String;
+
+    fn from_str(text: &str) -> std::result::Result<Self, Self::Err> {
+        [Self::Codex, Self::ClaudeCode, Self::Antigravity]
+            .into_iter()
+            .find(|agent| agent.as_str() == text)
+            .ok_or_else(|| format!("unknown session agent {text:?}"))
     }
 }
 
@@ -246,11 +268,7 @@ pub fn parse_selector(text: &str) -> std::result::Result<SessionKey, String> {
     if parts.len() < 2 || parts.len() > 3 {
         return Err("session selector must be <agent>:<session>[:<execution>]".into());
     }
-    let agent = match parts[0] {
-        "codex" => AgentKind::Codex,
-        "claude-code" => AgentKind::ClaudeCode,
-        other => return Err(format!("unknown session agent {other:?}")),
-    };
+    let agent = parts[0].parse()?;
     let native_id = decode_component(parts[1])?;
     if native_id.is_empty() {
         return Err("session selector has an empty session ID".into());
@@ -522,6 +540,9 @@ pub struct Scan {
     /// the monitor can distinguish newly observed work from later repairs.
     #[serde(default)]
     pub observed_event_ids: BTreeSet<EventKey>,
+    /// Alternate native identities for the same event, used across monitor scans.
+    #[serde(skip)]
+    pub event_aliases: BTreeMap<EventKey, BTreeSet<EventKey>>,
 }
 
 #[cfg(test)]

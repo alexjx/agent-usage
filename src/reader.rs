@@ -4,8 +4,8 @@
 //! the selected agent adapter; the reader only orchestrates and merges.
 use crate::{
     agents::{
-        self, add_coverage, note, AgentScan, DiscoveredFile, ParsedFileSnapshot, ParserState,
-        RecordLocation,
+        self, add_coverage, antigravity, note, AgentScan, DiscoveredFile, ParsedFileSnapshot,
+        ParserState, RecordLocation,
     },
     cancel,
     model::{AgentKind, Coverage, QuotaCapability, Scan, Source, SourceKey, SourceStatus},
@@ -102,10 +102,68 @@ impl CachedFile {
         self.parser.agent()
     }
 }
+
+#[derive(PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+    identity: String,
+}
+impl FileStamp {
+    fn read(path: &Path) -> std::io::Result<Self> {
+        let metadata = fs::metadata(path)?;
+        Ok(Self {
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
+            identity: identity(&metadata),
+        })
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct DatabaseStamp {
+    database: FileStamp,
+    wal: Option<FileStamp>,
+}
+impl DatabaseStamp {
+    fn read(path: &Path) -> Result<Self> {
+        let database =
+            FileStamp::read(path).with_context(|| format!("Cannot inspect {}", path.display()))?;
+        let mut wal_path = path.as_os_str().to_os_string();
+        wal_path.push("-wal");
+        let wal = match FileStamp::read(Path::new(&wal_path)) {
+            Ok(wal) => Some(wal),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("Cannot inspect {}", Path::new(&wal_path).display()));
+            }
+        };
+        Ok(Self { database, wal })
+    }
+
+    fn matches(&self, other: &Self) -> bool {
+        self.database.modified.is_some()
+            && self.wal.as_ref().is_none_or(|wal| wal.modified.is_some())
+            && self == other
+    }
+}
+
+struct CachedDatabase {
+    stamp: DatabaseStamp,
+    snapshot: Option<Arc<antigravity::Snapshot>>,
+}
+
+struct CachedSessionMetadata {
+    stamp: DatabaseStamp,
+    metadata: Arc<antigravity::SessionMetadata>,
+}
+
 #[derive(Clone, Default)]
 struct SourceSnapshot {
     files: Vec<ParsedFileSnapshot>,
     quota_snapshots: Vec<crate::quota::QuotaSnapshot>,
+    antigravity_metadata: Option<Arc<antigravity::SessionMetadata>>,
     coverage: Coverage,
 }
 type ReconcileJob = (FileKey, std::thread::JoinHandle<Result<CachedFile>>);
@@ -114,6 +172,8 @@ type ReconcileJob = (FileKey, std::thread::JoinHandle<Result<CachedFile>>);
 pub struct Reader {
     stopped: Arc<AtomicBool>,
     files: HashMap<FileKey, CachedFile>,
+    databases: HashMap<FileKey, CachedDatabase>,
+    antigravity_metadata: HashMap<SourceKey, CachedSessionMetadata>,
     sources: HashMap<SourceKey, (SourceSnapshot, DateTime<Utc>)>,
     reconcile_at: Option<Instant>,
     sweep: VecDeque<FileKey>,
@@ -231,17 +291,34 @@ impl Reader {
                 continue;
             }
             let AgentScan {
-                events,
+                mut events,
                 message_timings,
                 observed_event_ids,
-                sessions,
+                event_aliases,
+                mut sessions,
                 coverage,
                 source_coverage,
             } = agents::reconcile(agent, &files, &self.stopped)?;
+            if agent == AgentKind::Antigravity {
+                for (source, snapshot) in &snapshots {
+                    cancel::check(&self.stopped)?;
+                    if let Some(metadata) = &snapshot.antigravity_metadata {
+                        antigravity::apply_session_metadata(metadata, &source.name, &mut sessions);
+                    }
+                }
+                for event in &mut events {
+                    cancel::check(&self.stopped)?;
+                    if event.project.is_none() {
+                        event.project =
+                            sessions.get(&event.session).and_then(|s| s.project.clone());
+                    }
+                }
+            }
             add_coverage(&mut scan.coverage, &coverage);
             scan.events.extend(events);
             scan.message_timings.extend(message_timings);
             scan.observed_event_ids.extend(observed_event_ids);
+            scan.event_aliases.extend(event_aliases);
             for (key, info) in sessions {
                 scan.sessions
                     .entry(key.clone())
@@ -357,6 +434,9 @@ impl Reader {
         source: &Source,
         since: Option<DateTime<Utc>>,
     ) -> Result<SourceSnapshot> {
+        if source.agent == AgentKind::Antigravity {
+            return self.read_databases(source);
+        }
         let discovered = agents::discover(source, &self.stopped)?;
         // Inspect first, then parse only changed files in parallel. Unchanged monitor
         // refreshes do not start workers, and each file retains its own ordered parser.
@@ -446,12 +526,105 @@ impl Reader {
         cancel::check(&self.stopped)?;
         Ok(snapshot)
     }
+
+    fn read_databases(&mut self, source: &Source) -> Result<SourceSnapshot> {
+        let paths = antigravity::discover(&source.root, &self.stopped)?;
+        let source_key = SourceKey::new(source);
+        let mut snapshot = SourceSnapshot::default();
+        let mut present = BTreeSet::new();
+        for path in paths {
+            cancel::check(&self.stopped)?;
+            let key = (source_key.clone(), path);
+            let loaded = (|| -> Result<()> {
+                // Capture the stamp before the transaction so concurrent changes
+                // will be checked again even if SQLite saw the previous snapshot.
+                let stamp = DatabaseStamp::read(&key.1)?;
+                if self
+                    .databases
+                    .get(&key)
+                    .is_none_or(|cached| !cached.stamp.matches(&stamp))
+                {
+                    let parsed = antigravity::read(&key.1, &source.name, &self.stopped)?;
+                    self.databases.insert(
+                        key.clone(),
+                        CachedDatabase {
+                            stamp,
+                            snapshot: parsed.map(Arc::new),
+                        },
+                    );
+                }
+                Ok(())
+            })();
+            if let Err(error) = loaded {
+                if cancel::is_cancelled(&error) {
+                    return Err(error);
+                }
+                snapshot.coverage.uncertain += 1;
+                note(&mut snapshot.coverage, format!("{error:#}"));
+            }
+            if let Some(database) = self.databases.get(&key).and_then(|db| db.snapshot.as_ref()) {
+                snapshot.coverage.files += 1;
+                add_coverage(&mut snapshot.coverage, &database.coverage);
+                snapshot
+                    .files
+                    .push(ParsedFileSnapshot::Antigravity(Arc::clone(database)));
+            }
+            present.insert(key.1);
+        }
+        self.databases
+            .retain(|(key, path), _| *key != source_key || present.contains(path));
+        let summary_path = antigravity::summary_path(&source.root);
+        let loaded = self.read_session_metadata(&source_key, &summary_path);
+        if let Err(error) = loaded {
+            if cancel::is_cancelled(&error) {
+                return Err(error);
+            }
+            snapshot.coverage.uncertain += 1;
+            note(&mut snapshot.coverage, format!("{error:#}"));
+        }
+        snapshot.antigravity_metadata = self
+            .antigravity_metadata
+            .get(&source_key)
+            .map(|cached| Arc::clone(&cached.metadata));
+        cancel::check(&self.stopped)?;
+        Ok(snapshot)
+    }
+
+    fn read_session_metadata(&mut self, source: &SourceKey, path: &Path) -> Result<()> {
+        let stamp = match DatabaseStamp::read(path) {
+            Ok(stamp) => stamp,
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                self.antigravity_metadata.remove(source);
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        if self
+            .antigravity_metadata
+            .get(source)
+            .is_none_or(|cached| !cached.stamp.matches(&stamp))
+        {
+            let metadata = antigravity::read_session_metadata(path, &self.stopped)?;
+            self.antigravity_metadata.insert(
+                source.clone(),
+                CachedSessionMetadata {
+                    stamp,
+                    metadata: Arc::new(metadata),
+                },
+            );
+        }
+        Ok(())
+    }
 }
 
 fn capability(agent: AgentKind) -> QuotaCapability {
     match agent {
         AgentKind::Codex => QuotaCapability::RecordedSnapshots,
-        AgentKind::ClaudeCode => QuotaCapability::Unsupported,
+        AgentKind::ClaudeCode | AgentKind::Antigravity => QuotaCapability::Unsupported,
     }
 }
 

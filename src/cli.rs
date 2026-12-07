@@ -77,8 +77,8 @@ impl Mode {
 #[derive(Debug, Clone, Parser, Serialize, Deserialize)]
 #[command(
     version,
-    about = "Local Codex and Claude Code usage reports and live monitoring",
-    after_help = "Defaults:\n  With no subcommand, run daily since the most recent Codex quota reset when every\n  selected source is Codex. Any Claude Code source uses the last 7 days, including today.\n  Every invocation uses fresh command options. Monitor shows today only.\n  Costs estimate API model tokens in USD, not subscription charges.\n\nExamples:\n  agent-usage daily --last 7\n  agent-usage models --today --mode fast\n  agent-usage models --agent claude-code --all\n  agent-usage monitor --source codex --source claude\n  agent-usage sources\n\nPress Ctrl+C to cancel loading; use q or Ctrl+C to leave the live viewer."
+    about = "Local Codex, Claude Code, and Antigravity usage reports and live monitoring",
+    after_help = "Defaults:\n  With no subcommand, run daily since the most recent Codex quota reset when every\n  selected source is Codex. Selections with Claude Code or Antigravity use the last 7 days, including today.\n  Every invocation uses fresh command options. Monitor shows today only.\n  Costs estimate API model tokens in USD, not subscription charges.\n\nExamples:\n  agent-usage daily --last 7\n  agent-usage models --today --mode fast\n  agent-usage models --agent claude-code --all\n  agent-usage monitor --source codex --source claude\n  agent-usage sources\n\nPress Ctrl+C to cancel loading; use q or Ctrl+C to leave the live viewer."
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -86,7 +86,7 @@ pub struct Cli {
     /// Config file; otherwise AGENT_USAGE_CONFIG or the native app config directory.
     #[arg(long, global = true, value_name = "PATH")]
     pub config: Option<PathBuf>,
-    /// Select agent; repeat to combine Codex and Claude Code.
+    /// Select agents. Use agy as shorthand for antigravity.
     #[arg(long = "agent", global = true, value_name = "AGENT")]
     pub agents: Vec<AgentKind>,
     /// Read this session's conversation, including messages and tool activity.
@@ -183,7 +183,7 @@ pub enum Command {
     Models,
     /// Report daily usage, with model and mode rows under each date.
     #[command(
-        after_help = "Examples:\n  agent-usage daily --last 7\n  agent-usage daily --since 2026-11-01 --until 2026-11-04\n  agent-usage daily --all --format csv\n  agent-usage daily --agent claude-code --last 7\n\nDefault period: Codex-only selections use the most recent quota reset,\nincluding short-term quotas. Any Claude Code source uses the last 7 days\nbecause Claude quota data is unsupported. Explicit dates always override this.\nNo extra history is loaded to find a reset. --last N includes today; date bounds are inclusive."
+        after_help = "Examples:\n  agent-usage daily --last 7\n  agent-usage daily --since 2026-11-01 --until 2026-11-04\n  agent-usage daily --all --format csv\n  agent-usage daily --agent claude-code --last 7\n\nDefault period: Codex-only selections use the most recent quota reset,\nincluding short-term quotas. Selections with Claude Code or Antigravity use the last 7 days.\nExplicit dates always override this.\nNo extra history is loaded to find a reset. --last N includes today; date bounds are inclusive."
     )]
     Daily,
     /// Report monthly usage by model and recorded service mode.
@@ -206,7 +206,7 @@ pub enum Command {
     },
     /// Live summary of today's usage in the selected timezone.
     #[command(
-        after_help = "Examples:\n  agent-usage monitor\n  agent-usage monitor --source codex --source claude\n  agent-usage monitor --agent claude-code\n  agent-usage monitor --interval 5s\n  agent-usage monitor --format jsonl --frames 5 > live.jsonl\n\nToday's estimate starts at local midnight; its range ends at the latest snapshot.\nThe title shows the timezone. FILTERED marks active model/mode/session/project filters.\nEach selected agent has its own activity, 2s rolling output chart, and chart history;\nagents are never averaged together. Model rows are grouped under Codex and Claude headings, with plain model names.\nA shared Interval heading introduces indented per-agent deltas.\nThe activity row follows --interval (default 2s), showing changes since the previous snapshot.\nn/a means unavailable cost; * marks incomplete estimates.\nFullscreen: summary, per-agent charts (up to 180 points each), model table, pinned total/controls.\nCharts open with recent logged history, then update each refresh.\nQuota status and approximate remaining total tokens/exhaustion appear for Codex when loaded logs support them.\nNo extra files are loaded for quota forecasts; unreliable forecasts are omitted.\nc toggles the charts; they hide automatically when space is limited.\nTerminal output updates in place; redirected output defaults to JSONL.\nq/Ctrl+C quits; Ctrl+C also cancels loading. Totals and charts reset at local midnight.\nCurrent speed uses actual elapsed time."
+        after_help = "Examples:\n  agent-usage monitor\n  agent-usage monitor --source codex --source claude\n  agent-usage monitor --agent claude-code\n  agent-usage monitor --interval 5s\n  agent-usage monitor --format jsonl --frames 5 > live.jsonl\n\nToday's estimate starts at local midnight; its range ends at the latest snapshot.\nThe title shows the timezone. FILTERED marks active model/mode/session/project filters.\nEach selected agent has its own activity, 2s rolling output chart, and chart history;\nagents are never averaged together. Model rows are grouped by agent, with plain model names.\nA shared Interval heading introduces indented per-agent deltas.\nThe activity row follows --interval (default 2s), showing changes since the previous snapshot.\nn/a means unavailable cost; * marks incomplete estimates.\nFullscreen: summary, per-agent charts (up to 180 points each), model table, pinned total/controls.\nCharts open with recent logged history, then update each refresh.\nQuota status and approximate remaining total tokens/exhaustion appear for Codex when loaded logs support them.\nNo extra files are loaded for quota forecasts; unreliable forecasts are omitted.\nc toggles the charts; they hide automatically when space is limited.\nTerminal output updates in place; redirected output defaults to JSONL.\nq/Ctrl+C quits; Ctrl+C also cancels loading. Totals and charts reset at local midnight.\nCurrent speed uses actual elapsed time."
     )]
     Monitor {
         /// Refresh cadence, e.g. 2s or 1000ms (1s to 3600s).
@@ -224,9 +224,14 @@ pub enum Command {
         #[command(subcommand)]
         action: Option<SourceCommand>,
     },
+    /// Read model quotas for the signed-in Antigravity CLI account.
+    #[command(
+        after_help = "Examples:\n  agent-usage quota --agent agy\n  agent-usage quota --agent antigravity --format json\n\nRequires a signed-in Antigravity CLI version 1.5.22 or newer."
+    )]
+    Quota,
     /// Show the bundled pricing snapshot and any custom rate overrides.
     #[command(
-        after_help = "Examples:\n  agent-usage pricing\n  agent-usage pricing --format json\n  agent-usage pricing --pricing-file rates.toml\n\nRates are USD per million tokens for OpenAI, Anthropic, and common third-party\nAnthropic-compatible models. Cache writes are priced per TTL bucket; a missing\nrate leaves the event unpriced rather than silently discounted. Reports use\ncurrent rates unless --pricing-date is set; estimates exclude tool fees,\nregional uplifts, taxes and subscriptions."
+        after_help = "Examples:\n  agent-usage pricing\n  agent-usage pricing --format json\n  agent-usage pricing --pricing-file rates.toml\n\nRates are USD per million tokens for OpenAI, Anthropic, Google, and common\nthird-party Anthropic-compatible models. Cache writes are priced per TTL bucket; a missing\nrate leaves the event unpriced rather than silently discounted. Reports use\ncurrent rates unless --pricing-date is set; estimates exclude tool fees,\nregional uplifts, taxes and subscriptions."
     )]
     Pricing,
     /// Check source readability, parsing issues, and duplicate-record coverage.
@@ -326,11 +331,14 @@ impl Cli {
                 let sources = sources
                     .mut_subcommand("set", |set| {
                         set.defer(|set| {
-                            setup_help(set, &["config", "roots"]).mut_arg("roots", |arg| {
-                                arg.help(
-                                    "Codex home directory to save; exactly one path is required",
+                            setup_help(set, &["config", "roots", "agents"]).mut_arg(
+                                "roots",
+                                |arg| {
+                                    arg.help(
+                                    "Agent data directory to save; exactly one path is required",
                                 )
-                            })
+                                },
+                            )
                         })
                     })
                     .mut_subcommand("enable", |enable| {
@@ -339,7 +347,10 @@ impl Cli {
                     .mut_subcommand("disable", |disable| {
                         disable.defer(|disable| setup_help(disable, &["config"]))
                     });
-                sources.defer(|sources| setup_help(sources, &["config", "format"]))
+                sources.defer(|sources| setup_help(sources, &["config", "format", "agents"]))
+            })
+            .mut_subcommand("quota", |quota| {
+                quota.defer(|quota| setup_help(quota, &["agents", "format"]))
             })
             .mut_subcommand("pricing", |pricing| {
                 pricing.defer(|pricing| {
