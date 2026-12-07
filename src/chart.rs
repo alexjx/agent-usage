@@ -38,7 +38,7 @@ pub fn speed_history(
     )
 }
 
-/// One agent's timing estimates with logged throughput where timing is unavailable.
+/// One agent's timing estimates, or logged throughput when no estimates are visible.
 pub fn agent_history(
     activity: &AgentActivity,
     interval: Duration,
@@ -47,25 +47,12 @@ pub fn agent_history(
     rows: usize,
     ascii: bool,
 ) -> Vec<String> {
-    let rates: Vec<_> = activity
-        .estimated_output_speed_history
-        .iter()
-        .enumerate()
-        .map(|(index, estimate)| {
-            estimate.or_else(|| {
-                activity
-                    .fallback_output_speed_history
-                    .get(index)
-                    .copied()
-                    .flatten()
-            })
-        })
-        .collect();
     history(
-        &rates,
-        ChartKind::Estimated {
+        &activity.estimated_output_speed_history,
+        ChartKind::Agent {
             agent: activity.agent,
             interval,
+            fallback: &activity.fallback_output_speed_history,
         },
         style,
         width,
@@ -74,17 +61,18 @@ pub fn agent_history(
     )
 }
 
-enum ChartKind {
+enum ChartKind<'a> {
     Logged,
-    Estimated {
+    Agent {
         agent: AgentKind,
         interval: Duration,
+        fallback: &'a [Option<f64>],
     },
 }
 
 fn history(
     history: &[Option<f64>],
-    kind: ChartKind,
+    kind: ChartKind<'_>,
     style: &Style,
     width: usize,
     rows: usize,
@@ -96,8 +84,19 @@ fn history(
     // Reserve enough room for abbreviated or scientific tick labels at every scale.
     let axis_width = 7;
     let plot_width = width.saturating_sub(axis_width + 2);
-    let count = history.len().min(plot_width);
-    let samples = &history[history.len() - count..];
+    let visible = |len: usize| len.saturating_sub(plot_width)..;
+    let samples = &history[visible(history.len())];
+    // Logged batches and timed responses measure different rates. Mixing them
+    // lets the same batch change the scale as it moves between bins.
+    let fallback = match kind {
+        ChartKind::Agent { fallback, .. } if samples.iter().all(Option::is_none) => {
+            &fallback[visible(fallback.len())]
+        }
+        _ => &[],
+    };
+    let uses_fallback = fallback.iter().any(Option::is_some);
+    let samples = if uses_fallback { fallback } else { samples };
+    let count = samples.len();
     let (peak, average, valid) = samples
         .iter()
         .flatten()
@@ -113,15 +112,17 @@ fn history(
         });
     let (title, compact, minimum) = match kind {
         ChartKind::Logged => ("Logged output tok/s", "Log tok/s", "tok/s"),
-        ChartKind::Estimated { agent, .. } => {
-            let title = match agent {
-                AgentKind::Codex => "Codex tok/s",
-                AgentKind::ClaudeCode => "Claude tok/s",
+        ChartKind::Agent { agent, .. } => {
+            let title = match (agent, uses_fallback) {
+                (AgentKind::Codex, false) => "Codex tok/s",
+                (AgentKind::Codex, true) => "Codex logged tok/s",
+                (AgentKind::ClaudeCode, false) => "Claude tok/s",
+                (AgentKind::ClaudeCode, true) => "Claude logged tok/s",
             };
             (title, title, title)
         }
     };
-    let estimated = matches!(kind, ChartKind::Estimated { .. });
+    let per_agent = matches!(kind, ChartKind::Agent { .. });
     let separator = if ascii { " / " } else { " · " };
     let statistics = if valid == 0 {
         format!("avg n/a{separator}peak n/a")
@@ -132,7 +133,7 @@ fn history(
             rate_label(peak)
         )
     };
-    let last = if estimated { samples } else { history }
+    let last = if per_agent { samples } else { history }
         .iter()
         .rev()
         .copied()
@@ -152,7 +153,7 @@ fn history(
         (compact, latest.as_str()),
     ]
     .into_iter()
-    .find(|(label, stats)| label.width() + stats.width() + 1 <= width)
+    .find(|(label, stats)| label.width() + stats.width() < width)
     .map_or_else(
         || style.paint("meta", title),
         |(label, stats)| {
@@ -192,7 +193,7 @@ fn history(
             let role = if index + 1 == count { "bold" } else { "accent" };
             line.push_str(&style.paint(role, glyph.to_string()));
         }
-        if !estimated && samples.is_empty() && row == rows / 2 {
+        if !per_agent && samples.is_empty() && row == rows / 2 {
             line = style.paint("meta", format!("{:>axis_width$}  Waiting for samples", ""));
         }
         lines.push(line);
@@ -201,7 +202,7 @@ fn history(
     let baseline = if ascii { "-" } else { "▔" }.repeat(plot_width);
     lines.push(style.paint("meta", format!("{:>axis_width$}  {baseline}", 0)));
     let footer = match kind {
-        ChartKind::Estimated { interval, .. } => {
+        ChartKind::Agent { interval, .. } => {
             elapsed_axis(interval * count as u32, plot_width, ascii)
         }
         ChartKind::Logged => {
@@ -347,7 +348,7 @@ mod tests {
     }
 
     #[test]
-    fn agent_charts_prefer_timed_rates_and_plot_fallback_over_the_same_axis() {
+    fn agent_charts_use_logged_rates_only_without_visible_timed_rates() {
         let (_, style) = fixture(Vec::new());
         for (agent, title) in [
             (AgentKind::Codex, "Codex tok/s"),
@@ -373,15 +374,11 @@ mod tests {
                 let interval = Duration::from_millis(1500);
                 let lines = agent_history(&activity, interval, &style, 80, 4, ascii);
                 assert!(lines[0].starts_with(title), "{lines:?}");
-                assert!(lines[0].contains("avg 28") && lines[0].contains("peak 40"));
+                assert!(lines[0].contains("avg 30") && lines[0].contains("peak 40"));
                 let baseline = if ascii { "-" } else { "▔" };
                 assert!(lines[1..4]
                     .iter()
-                    .all(|row| { row.chars().skip(27).take(18).all(|cell| cell == ' ') }));
-                assert_eq!(
-                    lines[3].chars().nth(50),
-                    Some(if ascii { '#' } else { '█' })
-                );
+                    .all(|row| { row.chars().skip(27).take(36).all(|cell| cell == ' ') }));
                 assert!(lines[3].ends_with(if ascii { '#' } else { '█' }));
                 assert_eq!(&lines[4][9..], baseline.repeat(71));
                 let minus = if ascii { '-' } else { '−' };
@@ -411,9 +408,12 @@ mod tests {
             assert_eq!(&empty[4][9..], "▔".repeat(71));
             activity.logged_output_tokens_history[0] = 100;
             activity.logged_output_tokens_history[179] = 50;
+            activity.estimated_output_speed_history[0] = Some(200.0);
             activity.fallback_output_speed_history[0] = Some(100.0);
             activity.fallback_output_speed_history[179] = Some(5.0);
             let untimed = agent_history(&activity, interval, &style, 80, 4, false);
+            let agent_name = title.trim_end_matches(" tok/s");
+            assert!(untimed[0].starts_with(&format!("{agent_name} logged tok/s")));
             assert!(untimed[0].contains("avg 5.0") && untimed[0].contains("peak 5.0"));
             assert!(untimed[3].ends_with('█'));
             assert_eq!(untimed[4..], empty[4..]);

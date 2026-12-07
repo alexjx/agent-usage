@@ -984,6 +984,62 @@ mod interval_tests {
     }
 
     #[test]
+    fn untimed_batch_does_not_spike_the_timed_chart_between_refreshes() {
+        let cli = cli("2s");
+        let mut scan = scan(true);
+        let mut report = report("today", 0, None);
+        let first_frame = "2026-11-25T04:39:40Z"
+            .parse::<chrono::DateTime<Utc>>()
+            .unwrap();
+        let timed_completion = first_frame - chrono::Duration::milliseconds(2_100);
+        scan.events = vec![
+            event("timed", 4_000, timed_completion),
+            event(
+                "untimed",
+                80,
+                first_frame - chrono::Duration::milliseconds(1_900),
+            ),
+        ];
+        scan.message_timings.push(MessageTiming {
+            id: Some("timed".into()),
+            basis: TimingBasis::Request,
+            session: scan.events[0].session.clone(),
+            completed_at: timed_completion,
+            duration_ms: 100_000,
+            content_tokens: 4_000,
+            model: "test".into(),
+            mode: crate::model::UsageMode::Regular,
+            project: None,
+            source: "local".into(),
+        });
+        report.generated_at = first_frame;
+        let mut tracker = Tracker::new(&scan, &report, false);
+        tracker.seed_chart(&cli, &scan, &report);
+        let first = tracker.info(0);
+        let style = crate::render::Style::new(&cli, false);
+        let chart =
+            |activity| crate::chart::agent_history(activity, cli.interval(), &style, 128, 8, false);
+        let first_codex = &first.agent_activity[0];
+        assert_eq!(
+            first_codex.fallback_output_speed_history.last(),
+            Some(&Some(408.0))
+        );
+        let initial_heading = &chart(first_codex)[0];
+
+        report.generated_at += chrono::Duration::milliseconds(2_250);
+        tracker.observe_at(&cli, &scan, &mut report, 0, Duration::from_millis(2_250));
+        let next = report.monitor.unwrap();
+        let refreshed_heading = &chart(&next.agent_activity[0])[0];
+
+        assert!(
+            [initial_heading, refreshed_heading]
+                .iter()
+                .all(|heading| heading.contains("peak 40 · last 40")),
+            "initial: {initial_heading}\nnext: {refreshed_heading}"
+        );
+    }
+
+    #[test]
     fn fresh_output_with_a_slightly_future_timestamp_has_a_receipt_fallback() {
         let cli = cli("2s");
         let mut scan = scan(true);
