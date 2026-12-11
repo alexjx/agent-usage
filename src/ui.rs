@@ -237,13 +237,14 @@ where
                 .max()
                 .unwrap_or(0);
             let room = height.saturating_sub(v.header.len() + footer_size + date_rows);
-            let chart_count = report
+            let chart_activity = report
                 .monitor
                 .as_ref()
-                .map_or(1, |info| info.agent_activity.len().max(1));
+                .map_or(&[][..], |info| info.agent_activity.as_slice());
+            let chart_count = chart_activity.len();
             // Each chart may need a spacer, heading, two plot rows, and axis labels.
             let chart_available =
-                cli.monitor() && !help && width >= 32 && room >= (chart_count * 5 + 1).max(9);
+                chart_count > 0 && !help && width >= 32 && room >= (chart_count * 5 + 1).max(9);
             if !chart_available && cli.monitor() {
                 reserve_nav = nav(
                     &style,
@@ -257,35 +258,22 @@ where
                 footer_size = v.footer.len() + reserve_nav.len();
             }
             if show_chart && chart_available {
-                if let Some(info) = &report.monitor {
-                    let rows = ((room.saturating_sub(chart_count * 2)) / (3 * chart_count))
-                        .clamp(2, 18)
-                        .min(room.saturating_sub(7));
-                    let mut chart = Vec::new();
-                    if info.agent_activity.is_empty() {
-                        chart = crate::chart::speed_history(info, &style, width, rows, cli.ascii);
-                    } else {
-                        for (index, agent) in info.agent_activity.iter().enumerate() {
-                            if index > 0 {
-                                chart.push(String::new());
-                            }
-                            chart.extend(crate::chart::agent_history(
-                                agent,
-                                cli.interval(),
-                                &style,
-                                width,
-                                rows,
-                                cli.ascii,
-                            ));
-                        }
-                    }
-                    if !chart.is_empty() {
-                        v.header.splice(
-                            v.chart_anchor..v.chart_anchor,
-                            std::iter::once(String::new()).chain(chart),
-                        );
-                    }
+                let rows = ((room.saturating_sub(chart_count * 2)) / (3 * chart_count))
+                    .clamp(2, 18)
+                    .min(room.saturating_sub(7));
+                let mut chart = Vec::new();
+                for agent in chart_activity {
+                    chart.push(String::new());
+                    chart.extend(crate::chart::agent_history(
+                        agent,
+                        cli.interval(),
+                        &style,
+                        width,
+                        rows,
+                        cli.ascii,
+                    ));
                 }
+                v.header.splice(v.chart_anchor..v.chart_anchor, chart);
             }
             let chrome = v.header.len() + footer_size + date_rows;
             let page = height.saturating_sub(chrome).max(1);

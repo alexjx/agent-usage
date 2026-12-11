@@ -349,6 +349,14 @@ fn compact_pricing(report: &mut Report) {
         metadata.remove("rates");
     }
 }
+
+fn hide_empty_monitor_agents(report: &mut Report) {
+    if let Some(info) = &mut report.monitor {
+        info.agent_activity
+            .retain(|activity| report.agent_totals.contains_key(activity.agent.as_str()));
+    }
+}
+
 fn run(
     cli: &Cli,
     tz: Tz,
@@ -460,6 +468,7 @@ fn run(
     let mut tracker = Tracker::with_interval(&scan, &report, !cli.no_cost, cli.interval());
     tracker.seed_chart(cli, &scan, &report);
     report.monitor = Some(tracker.info(millis));
+    hide_empty_monitor_agents(&mut report);
     let collector_stop = Arc::clone(&stopped);
     let mut refresh = || -> Result<Report> {
         let (scan, mut next, millis) =
@@ -467,6 +476,7 @@ fn run(
         compact_pricing(&mut next);
         strict(cli, &next, true)?;
         tracker.observe(cli, &scan, &mut next, millis);
+        hide_empty_monitor_agents(&mut next);
         strict(cli, &next, true)?;
         Ok(next)
     };

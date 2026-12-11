@@ -254,7 +254,7 @@ Monitor always summarizes **today**, in the selected timezone. It measures each 
 - The model table separates agents and providers.
 - The per-session 60-second average remains independent.
 
-The screen places today's summary and live rates at the top, then the agent charts, then model sections grouped by agent. Model names appear as recorded or normalized by the adapter. The `Interval (2s)` section shows per-agent token and cost deltas at the configured refresh cadence. Interval token counts use K/M/G abbreviations from 1,000 tokens (for example, `+1.2K` or `-3.4M`). `--exact` shows full counts. The full-selection total and controls stay at the bottom. Charts shrink or hide on small terminals, and scrolling keeps updates running.
+The screen places today's summary and live rates at the top, then the agent charts, then model sections grouped by agent. Monitor and usage tables show agents with matching usage records in the selected period. JSONL uses the same rule for `monitor.agent_activity`. Model names appear as recorded or normalized by the adapter. The `Interval (2s)` section shows per-agent token and cost deltas at the configured refresh cadence. Interval token counts use K/M/G abbreviations from 1,000 tokens (for example, `+1.2K` or `-3.4M`). `--exact` shows full counts. The full-selection total and controls stay at the bottom. Charts shrink or hide on small terminals, and scrolling keeps updates running.
 
 | Indicator | What it measures |
 | --- | --- |

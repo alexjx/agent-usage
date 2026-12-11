@@ -1026,7 +1026,9 @@ fn monitor_activity_label_and_metadata_follow_the_configured_interval() {
                 let text = String::from_utf8(output.stdout).unwrap();
                 assert!(
                     text.contains(&format!("Interval ({}):", label.trim_end_matches(':')))
-                        && text.contains("  Codex   +0 tokens"),
+                        && text.contains("  +0 tokens")
+                        && text.contains("No usage in this period.")
+                        && !text.contains("Codex"),
                     "{text}"
                 );
                 assert!(
@@ -1037,10 +1039,7 @@ fn monitor_activity_label_and_metadata_follow_the_configured_interval() {
                 let report: Value = serde_json::from_slice(&output.stdout).unwrap();
                 assert_eq!(report["monitor"]["window_seconds"], seconds);
                 assert_eq!(report["monitor"]["sample_seconds"], 0.0);
-                assert_eq!(
-                    report["monitor"]["agent_activity"][0]["last_message_speed"],
-                    Value::Null
-                );
+                assert_eq!(report["monitor"]["agent_activity"], json!([]));
                 assert_eq!(
                     report["monitor"]["output_speed_history"]
                         .as_array()
@@ -1051,6 +1050,127 @@ fn monitor_activity_label_and_metadata_follow_the_configured_interval() {
             }
         }
     }
+}
+
+#[test]
+fn usage_outputs_hide_agents_without_matching_records() {
+    let f = Fixture::new();
+    let now = Utc::now();
+    let timezone = if now.time() < chrono::NaiveTime::from_hms_opt(0, 1, 0).unwrap()
+        || now.time() >= chrono::NaiveTime::from_hms_opt(23, 59, 0).unwrap()
+    {
+        "Pacific/Honolulu"
+    } else {
+        "UTC"
+    };
+    f.write(
+        "codex-session",
+        vec![
+            metadata("codex-session"),
+            context("turn", "alpha"),
+            usage(
+                "codex-session",
+                "turn",
+                "response",
+                &now.to_rfc3339(),
+                10,
+                0,
+                0,
+            ),
+        ],
+    );
+    let claude = f._dir.path().join("claude");
+    fs::create_dir_all(claude.join("projects/p")).unwrap();
+    let claude_log = claude.join("projects/p/claude-session.jsonl");
+    let zero_usage = |id: &str, timestamp: chrono::DateTime<Utc>| {
+        json!({"type":"assistant","sessionId":"claude-session","timestamp":timestamp.to_rfc3339(),
+            "message":{"id":id,"model":"beta","usage":{"input_tokens":0,"output_tokens":0,
+                "cache_read_input_tokens":0,"cache_creation_input_tokens":0,"speed":"standard"}}})
+    };
+    fs::write(
+        &claude_log,
+        format!("{}\n", zero_usage("old", now - chrono::Duration::days(2))),
+    )
+    .unwrap();
+    for (name, agent, root) in [
+        ("codex-root", "codex", &f.root),
+        ("claude-root", "claude-code", &claude),
+    ] {
+        success(&f.run(&[
+            "sources",
+            "set",
+            name,
+            "--agent",
+            agent,
+            "--kind",
+            "linux",
+            "--root",
+            root.to_str().unwrap(),
+        ]));
+    }
+    let command = |subcommand: &str| {
+        let mut command = f.command();
+        command.args([
+            subcommand,
+            "--source",
+            "codex-root",
+            "--source",
+            "claude-root",
+            "--timezone",
+            timezone,
+            "--no-cost",
+            "--color",
+            "never",
+        ]);
+        command
+    };
+    for subcommand in ["daily", "monthly", "models", "sessions", "monitor"] {
+        let mut run = command(subcommand);
+        if subcommand == "monitor" {
+            run.args(["--frames", "1"]);
+        } else {
+            run.arg("--today");
+        }
+        let output = run.args(["--format", "table"]).output().unwrap();
+        success(&output);
+        let table = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            table.contains("Codex") && table.contains("alpha"),
+            "{table}"
+        );
+        assert!(!table.to_lowercase().contains("claude"), "{table}");
+    }
+    let output = command("daily").arg("--all").output().unwrap();
+    success(&output);
+    let table = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        table.contains("Claude") && table.contains("beta"),
+        "{table}"
+    );
+
+    let mut child = command("monitor")
+        .args(["--format", "jsonl", "--frames", "2", "--interval", "1s"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let baseline: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+    let activity = baseline["monitor"]["agent_activity"].as_array().unwrap();
+    assert_eq!(activity.len(), 1);
+    assert_eq!(activity[0]["agent"], "codex");
+    assert_eq!(activity[0]["window_tokens"], 0);
+    assert_eq!(baseline["sources"].as_array().unwrap().len(), 2);
+
+    let mut writer = OpenOptions::new().append(true).open(claude_log).unwrap();
+    writeln!(writer, "{}", zero_usage("new", Utc::now())).unwrap();
+    writer.flush().unwrap();
+    let refresh: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+    success(&child.wait_with_output().unwrap());
+    let activity = refresh["monitor"]["agent_activity"].as_array().unwrap();
+    assert_eq!(activity.len(), 2);
+    assert!(activity.iter().any(|agent| agent["agent"] == "claude-code"));
+    assert_eq!(refresh["agent_totals"]["claude-code"]["events"], 1);
+    assert_eq!(refresh["agent_totals"]["claude-code"]["total"], 0);
 }
 
 #[test]

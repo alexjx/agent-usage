@@ -484,6 +484,9 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
     let mut status = report
         .sources
         .iter()
+        .filter(|source| {
+            !source.readable || report.agent_totals.contains_key(source.agent.as_str())
+        })
         .map(|s| format!("{} {}", s.name, if s.readable { "ready" } else { "stale" }))
         .collect::<Vec<_>>()
         .join(sep);
@@ -493,17 +496,19 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
         }
         status.push_str("partial data");
     }
-    text(
-        &mut h,
-        style,
-        if !incomplete && report.sources.iter().all(|s| s.readable) {
-            "ok"
-        } else {
-            "warn"
-        },
-        &status,
-        width,
-    );
+    if !status.is_empty() {
+        text(
+            &mut h,
+            style,
+            if !incomplete && report.sources.iter().all(|s| s.readable) {
+                "ok"
+            } else {
+                "warn"
+            },
+            &status,
+            width,
+        );
+    }
     let mut summary = String::new();
     if cli.monitor() {
         let range = report
@@ -890,29 +895,9 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
             .collect();
         let mut previous_date = None;
         let mut previous_agent = None;
-        let mut rows: Vec<_> = report.rows.iter().enumerate().collect();
-        let idle_rows: Vec<_> = report
-            .sources
-            .iter()
-            .map(|source| source.agent.to_string())
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .filter(|agent| {
-                !report
-                    .rows
-                    .iter()
-                    .any(|row| row.dimensions.get("agent") == Some(agent))
-            })
-            .map(|agent| crate::report::Row {
-                dimensions: [("agent".into(), agent)].into(),
-                counts: Counts::default(),
-            })
-            .collect();
-        if agent_sections && cli.monitor() {
-            rows.extend(idle_rows.iter().map(|row| (usize::MAX, row)));
-        }
+        let mut rows: Vec<_> = report.rows.iter().collect();
         if agent_sections {
-            rows.sort_by_key(|(_, row)| {
+            rows.sort_by_key(|row| {
                 (
                     date_key
                         .and_then(|key| row.dimensions.get(key))
@@ -925,7 +910,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                 )
             });
         }
-        for (position, &(row_index, row)) in rows.iter().enumerate() {
+        for (position, &row) in rows.iter().enumerate() {
             if let Some((key, date)) =
                 date_key.and_then(|key| row.dimensions.get(key).map(|date| (key, date)))
             {
@@ -964,27 +949,6 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                     );
                     previous_agent = Some(agent);
                 }
-            }
-            if row_index == usize::MAX {
-                let ready = report.sources.iter().any(|source| {
-                    source.agent.to_string() == row.dimensions["agent"] && source.readable
-                });
-                text(
-                    &mut b,
-                    style,
-                    "meta",
-                    if ready {
-                        if cli.monitor() {
-                            "  No usage today"
-                        } else {
-                            "  No usage in this period"
-                        }
-                    } else {
-                        "  Usage unavailable"
-                    },
-                    width,
-                );
-                continue;
             }
             let row_start = b.len();
             let id = row_label(row, agent_sections);
@@ -1065,7 +1029,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
             {
                 let next_date = rows
                     .get(position + 1)
-                    .and_then(|(_, row)| row.dimensions.get(key));
+                    .and_then(|row| row.dimensions.get(key));
                 if next_date != Some(date) {
                     if let Some(counts) = date_totals.get(date.as_str()) {
                         let mut cells = values(counts, cli, detailed);
@@ -1083,7 +1047,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                 }
             }
         }
-        if report.rows.is_empty() && (incomplete || !agent_sections || report.sources.is_empty()) {
+        if report.rows.is_empty() {
             text(
                 &mut b,
                 style,
