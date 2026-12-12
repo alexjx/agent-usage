@@ -27,6 +27,37 @@ fn row_label(row: &crate::report::Row, grouped: bool) -> String {
     )
 }
 
+// Keep model families and suffixes (versions, quantization) visible together.
+fn shorten_model(label: &str, model: &str, width: usize, ascii: bool) -> Option<String> {
+    let prefix = label.strip_suffix(model)?;
+    let budget = width.checked_sub(prefix.width())?;
+    if budget < 6 {
+        return None;
+    }
+    let marker = if ascii { "..." } else { "…" };
+    let available = budget - marker.width();
+    let mut left = available.div_ceil(2);
+    let mut end = 0;
+    for (index, ch) in model.char_indices() {
+        let Some(rest) = left.checked_sub(ch.width().unwrap_or(0)) else {
+            break;
+        };
+        left = rest;
+        end = index + ch.len_utf8();
+    }
+    let mut right = available / 2 + left;
+    let mut start = model.len();
+    for (index, ch) in model.char_indices().rev() {
+        let Some(rest) = right.checked_sub(ch.width().unwrap_or(0)) else {
+            break;
+        };
+        right = rest;
+        start = index;
+    }
+    let result = format!("{prefix}{}{marker}{}", &model[..end], &model[start..]);
+    (result.width() <= width).then_some(result)
+}
+
 pub struct Style {
     color: bool,
     theme: Theme,
@@ -116,6 +147,25 @@ pub fn number(n: u64, exact: bool) -> String {
         (1000, "K")
     };
     format!("{:.1}{suffix}", n as f64 / scale as f64)
+}
+fn request_count(events: usize, cli: &Cli) -> String {
+    if !cli.monitor() || cli.exact || events < 1_000 {
+        return events.to_string();
+    }
+    // Fit the four-cell Reqs heading, promoting 999.5K to 1M.
+    let mut scaled = events as f64;
+    for suffix in ["K", "M", "B", "T", "P", "E"] {
+        scaled /= 1_000.0;
+        if scaled < 999.5 {
+            let value = if scaled < 10.0 {
+                (scaled * 10.0).round() / 10.0
+            } else {
+                scaled.round()
+            };
+            return format!("{value}{suffix}");
+        }
+    }
+    unreachable!("all usize counts fit through exa")
 }
 fn token_delta(n: i128, exact: bool) -> String {
     let magnitude = n.unsigned_abs();
@@ -290,7 +340,10 @@ fn values(counts: &Counts, cli: &Cli, detailed: bool) -> Vec<String> {
         ));
         out.push(counts.sessions.to_string());
     }
-    out.extend([counts.events.to_string(), number(counts.total, cli.exact)]);
+    out.extend([
+        request_count(counts.events, cli),
+        number(counts.total, cli.exact),
+    ]);
     if !cli.no_cost {
         out.push(format!(
             "{}{}",
@@ -365,6 +418,7 @@ struct SummaryLayout<'a> {
     stacked: bool,
     titles: &'a [&'a str],
     widths: &'a [usize],
+    gap: &'a str,
 }
 
 fn summary_lines(
@@ -382,6 +436,7 @@ fn summary_lines(
         stacked,
         titles,
         widths,
+        gap,
     } = layout;
     let (role, cost_role) = if label.trim() == "Subtotal" {
         ("subtotal", "subtotal_cost")
@@ -401,7 +456,7 @@ fn summary_lines(
         } else {
             let mut detail = format!(
                 "Reqs {} / {} tokens",
-                counts.events,
+                request_count(counts.events, cli),
                 number(counts.total, cli.exact)
             );
             if !cli.no_cost {
@@ -413,7 +468,7 @@ fn summary_lines(
     } else {
         let mut line = style.paint(role, pad(label, *id_width, false));
         for (index, (value, width)) in cells.iter().zip(*widths).enumerate() {
-            line.push_str("  ");
+            line.push_str(gap);
             line.push_str(&style.paint(
                 if !cli.no_cost && index + 1 == cells.len() {
                     cost_role
@@ -704,23 +759,28 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
         .filter(|_| report.agent_totals.len() > 1)
         .collect();
     agent_totals.sort_by_key(|(agent, _)| (agent.as_str() != "codex", agent.as_str()));
-    let id_width = report
+    let fixed_width = agent_totals
+        .iter()
+        .map(|(agent, _)| format!("  {}", agent_name(agent)).width())
+        .max()
+        .unwrap_or(0)
+        .max(labels[0].len())
+        .max(if report.subtotals.is_empty() {
+            0
+        } else {
+            "  Subtotal".len()
+        });
+    let mut rows: Vec<_> = report
         .rows
         .iter()
-        .map(|r| row_label(r, agent_sections).width())
-        .chain(
-            agent_totals
-                .iter()
-                .map(|(agent, _)| format!("  {}", agent_name(agent)).width()),
-        )
+        .map(|row| (row, row_label(row, agent_sections)))
+        .collect();
+    let mut id_width = rows
+        .iter()
+        .map(|(_, label)| label.width())
         .max()
         .unwrap_or(16)
-        .max(labels[0].len());
-    let id_width = if report.subtotals.is_empty() {
-        id_width
-    } else {
-        id_width.max("  Subtotal".len())
-    };
+        .max(fixed_width);
     let mut detailed =
         cli.wide || cli.monitor() || width >= id_width + if cli.no_cost { 40 } else { 53 };
     let columns = |detailed: bool| {
@@ -768,12 +828,38 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
         }
         widths
     };
-    let mut widths = widths_for(detailed);
-    if !cli.wide && id_width + widths.iter().sum::<usize>() + widths.len() * 2 > width {
+    // In monitor, spend space on token values before padding and model names.
+    let (widths, gap, stacked) = loop {
+        let widths = widths_for(detailed);
+        let remaining = width.saturating_sub(widths.iter().sum::<usize>());
+        if id_width + widths.len() * 2 <= remaining {
+            break (widths, "  ", false);
+        }
+        let label_space = remaining.saturating_sub(widths.len());
+        if cli.monitor() && fixed_width <= label_space {
+            // Keep full labels if any grouping field forces stacked output.
+            let replacements: Option<Vec<_>> = rows
+                .iter_mut()
+                .filter(|(_, label)| label.width() > label_space)
+                .map(|(row, label)| {
+                    let model = row.dimensions.get("model")?;
+                    let short = shorten_model(label, model, label_space, cli.ascii)?;
+                    Some((label, short))
+                })
+                .collect();
+            if let Some(replacements) = replacements {
+                for (label, short) in replacements {
+                    *label = short;
+                }
+                id_width = id_width.min(label_space);
+                break (widths, " ", false);
+            }
+        }
+        if cli.wide || !detailed {
+            break (widths, "  ", true);
+        }
         detailed = false;
-        widths = widths_for(false);
-    }
-    let stacked = id_width + widths.iter().sum::<usize>() + widths.len() * 2 > width;
+    };
     h.push(String::new());
     let titles = columns(detailed);
     let summary_layout = SummaryLayout {
@@ -784,6 +870,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
         stacked,
         titles: &titles,
         widths: &widths,
+        gap,
     };
     if help {
         text(&mut h, style, "meta", "Help", width);
@@ -854,7 +941,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
             let head = std::iter::once(pad(labels[0], id_width, false))
                 .chain(titles.iter().zip(&widths).map(|(s, w)| pad(s, *w, true)))
                 .collect::<Vec<_>>()
-                .join("  ");
+                .join(gap);
             text(&mut h, style, "meta", &head, width);
         } else {
             text(
@@ -895,9 +982,8 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
             .collect();
         let mut previous_date = None;
         let mut previous_agent = None;
-        let mut rows: Vec<_> = report.rows.iter().collect();
         if agent_sections {
-            rows.sort_by_key(|row| {
+            rows.sort_by_key(|(row, _)| {
                 (
                     date_key
                         .and_then(|key| row.dimensions.get(key))
@@ -910,7 +996,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                 )
             });
         }
-        for (position, &row) in rows.iter().enumerate() {
+        for (position, (row, id)) in rows.iter().enumerate() {
             if let Some((key, date)) =
                 date_key.and_then(|key| row.dimensions.get(key).map(|date| (key, date)))
             {
@@ -951,10 +1037,9 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                 }
             }
             let row_start = b.len();
-            let id = row_label(row, agent_sections);
             identities.push((row.identity(), b.len()));
             if stacked {
-                text(&mut b, style, "bold", &id, width);
+                text(&mut b, style, "bold", id, width);
                 let mut detail = if cli.wide {
                     titles
                         .iter()
@@ -972,7 +1057,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                     };
                     format!(
                         "{prefix}Reqs {} / {} tokens",
-                        row.counts.events,
+                        request_count(row.counts.events, cli),
                         number(row.counts.total, cli.exact)
                     )
                 };
@@ -993,9 +1078,9 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                 }
             } else {
                 let vs = values(&row.counts, cli, detailed);
-                let mut line = style.paint("bold", pad(&id, id_width, false));
+                let mut line = style.paint("bold", pad(id, id_width, false));
                 for (i, (value, w)) in vs.iter().zip(&widths).enumerate() {
-                    line.push_str("  ");
+                    line.push_str(gap);
                     let role = if i == 0 && value == "Fast" {
                         "accent"
                     } else if !cli.no_cost && i == vs.len() - 1 {
@@ -1029,7 +1114,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
             {
                 let next_date = rows
                     .get(position + 1)
-                    .and_then(|row| row.dimensions.get(key));
+                    .and_then(|(row, _)| row.dimensions.get(key));
                 if next_date != Some(date) {
                     if let Some(counts) = date_totals.get(date.as_str()) {
                         let mut cells = values(counts, cli, detailed);
@@ -1735,6 +1820,119 @@ mod agent_layout_tests {
     use clap::Parser;
 
     #[test]
+    fn monitor_requests_fit_the_heading_unless_exact() {
+        let mut cli = Cli::parse_from(["agent-usage", "monitor"]);
+        for (events, expected) in [
+            (999, "999"),
+            (1_000, "1K"),
+            (5_788, "5.8K"),
+            (9_950, "10K"),
+            (12_345, "12K"),
+            (999_499, "999K"),
+            (999_500, "1M"),
+            (1_250_000, "1.3M"),
+            (2_000_000_000, "2B"),
+        ] {
+            assert_eq!(request_count(events, &cli), expected);
+        }
+        cli.exact = true;
+        assert_eq!(request_count(12_345, &cli), "12345");
+        assert_eq!(
+            request_count(12_345, &Cli::parse_from(["agent-usage", "models"])),
+            "12345"
+        );
+    }
+
+    #[test]
+    fn mobile_monitor_shortens_long_models_without_stacking_or_changing_ids() {
+        let mut cli = Cli::parse_from(["agent-usage", "monitor", "--color", "never"]);
+        let mut report = crate::report::build(
+            &cli,
+            chrono_tz::UTC,
+            &crate::model::Scan::default(),
+            None,
+            chrono::Utc::now(),
+        )
+        .unwrap();
+        let long = "qwen4:35b-a3b-dealign-uncensored-q4_k_m";
+        for (agent, model) in [("claude-code", long), ("pi", "muse-ember-1.1-free")] {
+            let counts = Counts {
+                events: 5788,
+                input: 281_700,
+                cached: 271_600,
+                output: 10_200,
+                total: if agent == "pi" { 281_700 } else { 10_400_000 },
+                modes: ["regular".into()].into(),
+                cost_usd: Some(Decimal::new(155442, 4)),
+                ..Default::default()
+            };
+            report.agent_totals.insert(agent.into(), counts.clone());
+            report.rows.push(crate::report::Row {
+                dimensions: [
+                    ("agent".into(), agent.into()),
+                    ("model".into(), model.into()),
+                ]
+                .into(),
+                counts,
+            });
+        }
+        report.totals.cost_usd = Some(Decimal::new(410955, 4));
+        report.totals.assumed_events = 1;
+        let identity = report.rows[0].identity();
+        for (width, ascii) in [(74, false), (60, false), (60, true)] {
+            cli.ascii = ascii;
+            let v = view(&cli, &report, &Style::new(&cli, false), width, false);
+            let header = v
+                .header
+                .iter()
+                .find(|line| line.starts_with("Model "))
+                .unwrap();
+            let row = v.body.iter().find(|line| line.starts_with("  qw")).unwrap();
+            for column in ["Input", "Cached", "Output", "Reqs", "Total", "Est. USD"] {
+                assert!(header.contains(column), "{width}: {header}");
+            }
+            for value in ["281.7K", "271.6K", "10.2K"] {
+                assert!(row.contains(value), "{width}: {row}");
+            }
+            assert!(row.contains(if ascii { "..." } else { "…" }));
+            assert!(row.contains("_m"));
+            assert_eq!(
+                row.split_once("5.8K").unwrap().0.width(),
+                header.find("Reqs").unwrap()
+            );
+            if width == 74 {
+                assert!(row.contains("q4_k_m"));
+                assert!(v
+                    .body
+                    .iter()
+                    .any(|line| line.contains("muse-ember-1.1-free")));
+            }
+            assert!(v.identities.iter().any(|(key, _)| key == &identity));
+            assert!(v
+                .header
+                .iter()
+                .chain(&v.body)
+                .chain(&v.footer)
+                .all(|line| line.width() <= width));
+        }
+        for width in [35, 120] {
+            let v = view(&cli, &report, &Style::new(&cli, false), width, false);
+            assert!(v.body.concat().contains(long));
+        }
+    }
+
+    #[test]
+    fn middle_truncation_respects_wide_characters_and_group_prefixes() {
+        let model = "模型名称很长-123456789";
+        let label = format!("source / {model}");
+        let short = shorten_model(&label, model, 20, false).unwrap();
+        assert!(short.starts_with("source / 模型"));
+        assert!(short.ends_with("56789"));
+        assert!(short.width() <= 20);
+        assert!(shorten_model(&label, model, 12, false).is_none());
+    }
+
+    #[test]
     fn monitor_keeps_token_columns_until_the_rendered_table_no_longer_fits() {
         let cli = Cli::parse_from(["agent-usage", "monitor", "--color", "never"]);
         let mut report = crate::report::build(
@@ -1756,7 +1954,7 @@ mod agent_layout_tests {
                 cached: 841_300_000,
                 output: 2_200_000,
                 total: 850_200_000,
-                events: 1234,
+                events: 1_234_567,
                 cost_usd: Some(Decimal::new(688_854, 4)),
                 modes: ["regular".into()].into(),
                 ..Default::default()
@@ -1765,7 +1963,14 @@ mod agent_layout_tests {
         report.totals = report.rows[0].counts.clone();
         report.totals.assumed_events = 1;
         let style = Style::new(&cli, false);
-        for (width, detailed) in [(80, true), (79, true), (78, false), (60, false)] {
+        for (width, detailed) in [
+            (80, true),
+            (79, true),
+            (78, true),
+            (60, true),
+            (59, true),
+            (58, false),
+        ] {
             let view = view(&cli, &report, &style, width, false);
             let header = view
                 .header
@@ -1779,9 +1984,10 @@ mod agent_layout_tests {
             let row = view
                 .body
                 .iter()
-                .find(|line| line.trim_start().starts_with("deepseek-v4.1-flash"))
+                .find(|line| line.trim_start().starts_with("dee"))
                 .unwrap();
-            assert_eq!(&row[reqs_end - 4..reqs_end], "1234");
+            assert_eq!(row.split_once("1.2M").unwrap().0.width(), reqs_end - 4);
+            assert!(view.footer.iter().any(|line| line.contains("1.2M")));
             assert!(header.contains("Est. USD"), "{width}: {header}");
             assert!(view.footer.iter().any(|line| line.ends_with("$68.8854*")));
             for line in view.header.iter().chain(&view.body).chain(&view.footer) {
@@ -1933,7 +2139,7 @@ mod report_agent_sections_tests {
                     },
                 });
             }
-            for (width, wide) in [(120, false), (35, false), (35, true)] {
+            for (width, wide) in [(120, false), (35, false), (35, true), (26, false)] {
                 cli.wide = wide;
                 let view = view(&cli, &report, &Style::new(&cli, false), width, false);
                 let gemini = view
@@ -1942,7 +2148,7 @@ mod report_agent_sections_tests {
                     .position(|line| line.trim_start().starts_with("gemini-example"))
                     .unwrap();
                 assert!(!view.body[gemini].contains("Unknown"));
-                if width == 35 {
+                if width <= 35 && !(command == "monitor" && width == 35 && !wide) {
                     assert!(view.body[gemini + 1].starts_with(if wide { "Input" } else { "Reqs" }));
                 }
                 assert_eq!(view.body.join("\n").matches("Unknown").count(), 1);
