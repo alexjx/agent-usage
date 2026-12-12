@@ -835,7 +835,7 @@ mod tests {
     }
 
     #[test]
-    fn gpt_6_2_snapshot_prices_published_tiers_and_contexts() {
+    fn gpt_6_snapshot_prices_published_tiers_and_contexts() {
         let pricer = Pricer::load_current(None).unwrap();
         let mut event = event();
         event.tier = None;
@@ -847,6 +847,9 @@ mod tests {
         // Each request has 60k cached input, 10k 30-minute writes, 5k 12-hour writes,
         // and 20k output tokens. Long-context rates apply to the entire request.
         for (model, mode, short_cost, long_cost) in [
+            ("gpt-6.3-astra", UsageMode::Regular, "2.6", "4.800016"),
+            ("gpt-6.3-astra", UsageMode::Batch, "1.3", "2.400008"),
+            ("gpt-6.3-astra", UsageMode::Fast, "5.2", "9.600032"),
             ("gpt-6.2-astra", UsageMode::Regular, "2.6", "4.800016"),
             ("gpt-6.2-astra", UsageMode::Batch, "1.3", "2.400008"),
             ("gpt-6.2-astra", UsageMode::Fast, "5.2", "9.600032"),
@@ -868,6 +871,18 @@ mod tests {
                 );
                 assert_eq!(estimate.status, "priced");
             }
+        }
+    }
+
+    #[test]
+    fn gpt_6_3_astra_unsupported_tiers_remain_unpriced() {
+        let pricer = Pricer::load_current(None).unwrap();
+        let mut event = event();
+        event.model = "gpt-6.3-astra".into();
+        event.tier = None;
+        for mode in [UsageMode::Flex, UsageMode::Ultrafast] {
+            event.mode = mode;
+            assert_eq!(pricer.estimate(&event).cost, None, "{mode:?}");
         }
     }
 

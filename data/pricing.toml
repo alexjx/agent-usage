@@ -1,5 +1,5 @@
 # USD per million tokens. Verified snapshot, not a historical tariff archive.
-version = "multi-provider-2026-12-07"
+version = "multi-provider-2026-12-12"
 verified = "2026-11-04"
 source = "https://developers.openai.com/api/docs/pricing ; https://platform.claude.com/docs/en/about-claude/pricing ; https://ai.google.dev/gemini-api/docs/pricing"
 
@@ -1297,6 +1297,98 @@ min_input = 272001
 [rates.cache_write_rates]
 "1800" = "30.00"
 "43200" = "60.00"
+
+# GPT-6.3 Astra rates verified 2026-12-12, using the OpenAI snapshot date.
+# https://developers.openai.com/api/docs/models/gpt-6.3-astra
+[[rates]]
+id = "openai-2026-11-04:gpt-6.3-astra:standard:short"
+model = "gpt-6.3-astra"
+tier = "standard"
+from = "2026-11-04"
+until = "2026-11-04"
+input = "8.00"
+output = "40.00"
+cached = "0.40"
+max_input = 272000
+cache_write_mode = "subset"
+[rates.cache_write_rates]
+"1800" = "10.00"
+"43200" = "20.00"
+
+[[rates]]
+id = "openai-2026-11-04:gpt-6.3-astra:standard:long"
+model = "gpt-6.3-astra"
+tier = "standard"
+from = "2026-11-04"
+until = "2026-11-04"
+input = "16.00"
+output = "60.00"
+cached = "0.80"
+min_input = 272001
+cache_write_mode = "subset"
+[rates.cache_write_rates]
+"1800" = "20.00"
+"43200" = "40.00"
+
+[[rates]]
+id = "openai-2026-11-04:gpt-6.3-astra:batch:short"
+model = "gpt-6.3-astra"
+tier = "batch"
+from = "2026-11-04"
+until = "2026-11-04"
+input = "4.00"
+output = "20.00"
+cached = "0.20"
+max_input = 272000
+cache_write_mode = "subset"
+[rates.cache_write_rates]
+"1800" = "5.00"
+"43200" = "10.00"
+
+[[rates]]
+id = "openai-2026-11-04:gpt-6.3-astra:batch:long"
+model = "gpt-6.3-astra"
+tier = "batch"
+from = "2026-11-04"
+until = "2026-11-04"
+input = "8.00"
+output = "30.00"
+cached = "0.40"
+min_input = 272001
+cache_write_mode = "subset"
+[rates.cache_write_rates]
+"1800" = "10.00"
+"43200" = "20.00"
+
+[[rates]]
+id = "openai-2026-11-04:gpt-6.3-astra:fast:short"
+model = "gpt-6.3-astra"
+tier = "fast"
+from = "2026-11-04"
+until = "2026-11-04"
+input = "16.00"
+output = "80.00"
+cached = "0.80"
+max_input = 272000
+cache_write_mode = "subset"
+[rates.cache_write_rates]
+"1800" = "20.00"
+"43200" = "40.00"
+
+[[rates]]
+id = "openai-2026-11-04:gpt-6.3-astra:fast:long"
+model = "gpt-6.3-astra"
+tier = "fast"
+from = "2026-11-04"
+until = "2026-11-04"
+input = "32.00"
+output = "120.00"
+cached = "1.60"
+min_input = 272001
+cache_write_mode = "subset"
+[rates.cache_write_rates]
+"1800" = "40.00"
+"43200" = "80.00"
 
 # GPT-6.2 launch rates verified on 2026-11-17 against the OpenAI API pricing page.
 # These entries use the bundle's snapshot date. The Ultrafast promotion runs
