@@ -2,7 +2,7 @@
 name = "agent-usage"
 version = "0.1.0"
 edition = "2021"
-description = "Local Codex, Claude Code, and Antigravity usage reports and live monitoring"
+description = "Local Codex, Claude Code, Antigravity, and Pi usage reports and live monitoring"
 license = "MIT"
 repository = "https://github.com/alexjx/codex-usage"
 readme = "README.md"

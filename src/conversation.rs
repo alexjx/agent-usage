@@ -3,7 +3,7 @@
 //! Conversation loading is independent from token accounting. Usage scans never
 //! retain transcript bodies; text is read only when a conversation is requested.
 use crate::{
-    agents::{claude_conversation, codex_conversation},
+    agents::{claude_conversation, codex_conversation, pi_conversation},
     model::{AgentKind, SessionKey, Source},
 };
 use anyhow::Result;
@@ -121,6 +121,7 @@ pub fn load(
     match session.agent {
         AgentKind::Codex => codex_conversation::load(sources, session, stopped),
         AgentKind::ClaudeCode => claude_conversation::load(sources, session, stopped),
+        AgentKind::Pi => pi_conversation::load(sources, session, stopped),
         AgentKind::Antigravity => {
             anyhow::bail!("Conversation text is unavailable for Antigravity sessions")
         }

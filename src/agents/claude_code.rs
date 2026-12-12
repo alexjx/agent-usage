@@ -232,7 +232,7 @@ impl Parser {
                 parent_id,
                 agent_id,
             } => (parent_id.clone(), Some(agent_id.clone()), "claude-subagent"),
-            FileHint::Codex => (String::new(), None, "unrecognized"),
+            FileHint::Codex | FileHint::Pi => (String::new(), None, "unrecognized"),
         };
         let (key, parent) = match &execution {
             Some(execution) => (

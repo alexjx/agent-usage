@@ -31,6 +31,7 @@ pub enum AgentKind {
     ClaudeCode,
     #[value(alias = "agy")]
     Antigravity,
+    Pi,
 }
 impl AgentKind {
     pub fn as_str(self) -> &'static str {
@@ -38,6 +39,7 @@ impl AgentKind {
             Self::Codex => "codex",
             Self::ClaudeCode => "claude-code",
             Self::Antigravity => "antigravity",
+            Self::Pi => "pi",
         }
     }
 
@@ -46,6 +48,7 @@ impl AgentKind {
             Self::Codex => "Codex",
             Self::ClaudeCode => "Claude",
             Self::Antigravity => "Antigravity",
+            Self::Pi => "Pi",
         }
     }
 }
@@ -59,7 +62,7 @@ impl FromStr for AgentKind {
     type Err = String;
 
     fn from_str(text: &str) -> std::result::Result<Self, Self::Err> {
-        [Self::Codex, Self::ClaudeCode, Self::Antigravity]
+        [Self::Codex, Self::ClaudeCode, Self::Antigravity, Self::Pi]
             .into_iter()
             .find(|agent| agent.as_str() == text)
             .ok_or_else(|| format!("unknown session agent {text:?}"))

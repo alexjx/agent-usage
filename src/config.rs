@@ -562,9 +562,14 @@ pub fn native_kind() -> String {
     }
 }
 
-const NATIVE_TRANSCRIPT_ROOTS: [(AgentKind, &str, &str); 2] = [
-    (AgentKind::Codex, "CODEX_HOME", ".codex"),
-    (AgentKind::ClaudeCode, "CLAUDE_CONFIG_DIR", ".claude"),
+const NATIVE_TRANSCRIPT_ROOTS: [(AgentKind, &[&str], &str); 3] = [
+    (AgentKind::Codex, &["CODEX_HOME"], ".codex"),
+    (AgentKind::ClaudeCode, &["CLAUDE_CONFIG_DIR"], ".claude"),
+    (
+        AgentKind::Pi,
+        &["PI_CODING_AGENT_SESSION_DIR", "PI_CODING_AGENT_DIR"],
+        ".pi/agent",
+    ),
 ];
 
 /// Native implicit roots. An explicit environment root is retained even when it
@@ -572,11 +577,14 @@ const NATIVE_TRANSCRIPT_ROOTS: [(AgentKind, &str, &str); 2] = [
 fn implicit_sources(agents: &[AgentKind]) -> Result<Vec<Source>> {
     let requested: BTreeSet<AgentKind> = agents.iter().copied().collect();
     let mut sources = Vec::new();
-    for (agent, variable, default) in NATIVE_TRANSCRIPT_ROOTS {
+    for (agent, variables, default) in NATIVE_TRANSCRIPT_ROOTS {
         if !requested.is_empty() && !requested.contains(&agent) {
             continue;
         }
-        let root = if let Some(root) = env::var_os(variable).filter(|root| !root.is_empty()) {
+        let environment_root = variables
+            .iter()
+            .find_map(|variable| env::var_os(variable).filter(|root| !root.is_empty()));
+        let root = if let Some(root) = environment_root {
             normalize_path(Path::new(&root))?
         } else {
             let root = home_dir()?.join(default);
@@ -624,13 +632,19 @@ fn antigravity_roots(home: &Path, kind: &str, name_prefix: &str, enabled: bool) 
     .collect()
 }
 
-/// Discover native Antigravity roots and accessible Windows candidates on WSL.
+/// Discover native Pi and Antigravity roots and accessible Windows candidates on WSL.
 /// Windows UNC roots are explicit: probing a stopped distribution can wake it up.
 pub fn candidates() -> Vec<Source> {
     let kind = native_kind();
-    let native = home_dir()
+    let mut native = home_dir()
         .map(|home| antigravity_roots(&home, &kind, "", false))
         .unwrap_or_default();
+    if let Ok(pi) = implicit_sources(&[AgentKind::Pi]) {
+        native.extend(pi.into_iter().map(|source| Source {
+            enabled: false,
+            ..source
+        }));
+    }
     if kind != "wsl" {
         return native;
     }
@@ -724,6 +738,28 @@ mod tests {
             enabled: true,
             pricing_provider: None,
         }
+    }
+
+    #[test]
+    fn enabling_pi_preserves_saved_sources_and_round_trips() {
+        let dir = tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let codex = source("codex", AgentKind::Codex, home.join(".codex"));
+        let pi = source("pi", AgentKind::Pi, home.join(".pi/agent"));
+        let mut config = Config {
+            sources: vec![codex.clone()],
+            ..Default::default()
+        };
+        let catalog = SourceCatalog::new(config.sources.clone(), vec![pi.clone()]).unwrap();
+        assert!(!catalog.candidates[0].enabled);
+        config
+            .set_enabled_from_catalog("pi", true, Some(AgentKind::Pi), catalog)
+            .unwrap();
+        let path = dir.path().join("config.toml");
+        config.save(&path).unwrap();
+        let saved = Config::load(&path).unwrap();
+        assert_eq!(saved.sources[0], codex);
+        assert_eq!(saved.select(&[], &[], &[AgentKind::Pi]).unwrap(), vec![pi]);
     }
 
     #[test]

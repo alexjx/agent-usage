@@ -1114,7 +1114,7 @@ mod tests {
             error: None,
             capability: match agent {
                 AgentKind::Codex => crate::model::QuotaCapability::RecordedSnapshots,
-                AgentKind::ClaudeCode | AgentKind::Antigravity => {
+                AgentKind::ClaudeCode | AgentKind::Antigravity | AgentKind::Pi => {
                     crate::model::QuotaCapability::Unsupported
                 }
             },

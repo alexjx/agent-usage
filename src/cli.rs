@@ -77,8 +77,8 @@ impl Mode {
 #[derive(Debug, Clone, Parser, Serialize, Deserialize)]
 #[command(
     version,
-    about = "Local Codex, Claude Code, and Antigravity usage reports and live monitoring",
-    after_help = "Defaults:\n  With no subcommand, run daily since the most recent Codex quota reset when every\n  selected source is Codex. Selections with Claude Code or Antigravity use the last 7 days, including today.\n  Every invocation uses fresh command options. Monitor shows today only.\n  Costs estimate API model tokens in USD, not subscription charges.\n\nExamples:\n  agent-usage daily --last 7\n  agent-usage models --today --mode fast\n  agent-usage models --agent claude-code --all\n  agent-usage monitor --source codex --source claude\n  agent-usage sources\n\nPress Ctrl+C to cancel loading; use q or Ctrl+C to leave the live viewer."
+    about = "Local Codex, Claude Code, Antigravity, and Pi usage reports and live monitoring",
+    after_help = "Defaults:\n  With no subcommand, run daily since the most recent Codex quota reset when every\n  selected source is Codex. Selections with Claude Code, Antigravity, or Pi use the last 7 days, including today.\n  Every invocation uses fresh command options. Monitor shows today only.\n  Costs estimate API model tokens in USD, not subscription charges.\n\nExamples:\n  agent-usage daily --last 7\n  agent-usage models --today --mode fast\n  agent-usage models --agent claude-code --all\n  agent-usage monitor --source codex --source claude\n  agent-usage sources\n\nPress Ctrl+C to cancel loading; use q or Ctrl+C to leave the live viewer."
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -183,7 +183,7 @@ pub enum Command {
     Models,
     /// Report daily usage, with model and mode rows under each date.
     #[command(
-        after_help = "Examples:\n  agent-usage daily --last 7\n  agent-usage daily --since 2026-11-01 --until 2026-11-04\n  agent-usage daily --all --format csv\n  agent-usage daily --agent claude-code --last 7\n\nDefault period: Codex-only selections use the most recent quota reset,\nincluding short-term quotas. Selections with Claude Code or Antigravity use the last 7 days.\nExplicit dates always override this.\nNo extra history is loaded to find a reset. --last N includes today; date bounds are inclusive."
+        after_help = "Examples:\n  agent-usage daily --last 7\n  agent-usage daily --since 2026-11-01 --until 2026-11-04\n  agent-usage daily --all --format csv\n  agent-usage daily --agent claude-code --last 7\n\nDefault period: Codex-only selections use the most recent quota reset,\nincluding short-term quotas. Selections with Claude Code, Antigravity, or Pi use the last 7 days.\nExplicit dates always override this.\nNo extra history is loaded to find a reset. --last N includes today; date bounds are inclusive."
     )]
     Daily,
     /// Report monthly usage by model and recorded service mode.

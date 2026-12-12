@@ -498,3 +498,50 @@ fn conversation_can_read_retained_compressed_archives() {
         .unwrap()
         .contains("The costs are correct."));
 }
+
+#[test]
+fn pi_conversation_uses_header_ownership_and_retains_only_visible_messages() {
+    let f = Fixture::new();
+    let now = Utc::now().to_rfc3339();
+    let path = f.write("renamed", &[
+        json!({"type":"session","version":3,"id":SESSION,"timestamp":now,"cwd":"/project"}),
+        json!({"type":"message","id":"s","message":{"role":"system","content":"private setup"}}),
+        json!({"type":"message","id":"u","timestamp":now,"message":{"role":"user","content":"Hello"}}),
+        json!({"type":"message","id":"a","timestamp":now,"message":{"role":"assistant","model":"gpt-5","provider":"openai","content":[{"type":"thinking","thinking":"private thought"},{"type":"text","text":"Hi!"}],"usage":{"input":12,"output":3,"cacheRead":0,"cacheWrite":0,"totalTokens":15}}}),
+    ]);
+    fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .unwrap()
+        .write_all(b"{\"type\":")
+        .unwrap();
+    f.write(
+        SESSION,
+        &[
+            json!({"type":"session","version":3,"id":OTHER,"timestamp":now}),
+            json!({"type":"message","id":"u","message":{"role":"user","content":"other session"}}),
+        ],
+    );
+    let report = f.json(&[
+        "session",
+        SESSION,
+        "--conversation",
+        "--all",
+        "--agent",
+        "pi",
+        "--root",
+        f.root(),
+        "--format",
+        "json",
+    ]);
+    let conversation = &report["conversation"];
+    assert_eq!(conversation["pending"], 1);
+    assert_eq!(conversation["project"], "/project");
+    assert_eq!(conversation["files"].as_array().unwrap().len(), 1);
+    let items = blocks(conversation);
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["text"], "Hello");
+    assert_eq!(items[1]["text"], "Hi!");
+    assert_eq!(items[1]["model"], "gpt-5");
+    assert_eq!(report["usage"]["totals"]["total"], 15);
+}

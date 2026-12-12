@@ -5,6 +5,8 @@ pub mod claude_code;
 pub mod claude_conversation;
 pub mod codex;
 pub mod codex_conversation;
+pub mod pi;
+pub mod pi_conversation;
 
 use crate::{
     cancel,
@@ -28,6 +30,7 @@ pub struct DiscoveredFile {
 #[derive(Debug, Clone)]
 pub enum FileHint {
     Codex,
+    Pi,
     ClaudeMain { session_id: String },
     ClaudeSubagent { parent_id: String, agent_id: String },
 }
@@ -50,6 +53,7 @@ pub struct RecordLocation<'a> {
 pub enum ParserState {
     Codex(Box<codex::Parser>),
     ClaudeCode(Box<claude_code::Parser>),
+    Pi(Box<pi::Parser>),
 }
 impl ParserState {
     pub fn new(agent: AgentKind, source: &str, file: &DiscoveredFile) -> Self {
@@ -58,6 +62,7 @@ impl ParserState {
             AgentKind::ClaudeCode => {
                 Self::ClaudeCode(Box::new(claude_code::Parser::new(source, file)))
             }
+            AgentKind::Pi => Self::Pi(Box::new(pi::Parser::new(source))),
             AgentKind::Antigravity => unreachable!("Antigravity uses database snapshots"),
         }
     }
@@ -65,49 +70,55 @@ impl ParserState {
         match self {
             Self::Codex(_) => AgentKind::Codex,
             Self::ClaudeCode(_) => AgentKind::ClaudeCode,
+            Self::Pi(_) => AgentKind::Pi,
         }
     }
     pub fn ingest(&mut self, bytes: &[u8], at: RecordLocation<'_>) {
         match self {
             Self::Codex(parser) => parser.ingest(bytes, at),
             Self::ClaudeCode(parser) => parser.ingest(bytes, at),
+            Self::Pi(parser) => parser.ingest(bytes, at),
         }
     }
     pub fn malformed_final(&mut self, at: RecordLocation<'_>) {
         match self {
             Self::Codex(parser) => parser.malformed_final(at),
             Self::ClaudeCode(parser) => parser.malformed_final(at),
+            Self::Pi(parser) => parser.malformed_final(at),
         }
     }
     pub fn add_pending(&mut self) {
         match self {
             Self::Codex(parser) => parser.coverage.pending += 1,
             Self::ClaudeCode(parser) => parser.coverage.pending += 1,
+            Self::Pi(parser) => parser.coverage.pending += 1,
         }
     }
     pub fn coverage(&self) -> &Coverage {
         match self {
             Self::Codex(parser) => &parser.coverage,
             Self::ClaudeCode(parser) => &parser.coverage,
+            Self::Pi(parser) => &parser.coverage,
         }
     }
     pub fn quota_snapshots(&self) -> &[crate::quota::QuotaSnapshot] {
         match self {
             Self::Codex(parser) => &parser.quota_snapshots,
-            Self::ClaudeCode(_) => &[],
+            Self::ClaudeCode(_) | Self::Pi(_) => &[],
         }
     }
     /// Compaction markers whose token usage was never recorded.
     pub fn missing_compactions(&self) -> usize {
         match self {
             Self::Codex(parser) => parser.missing_compactions(),
-            Self::ClaudeCode(_) => 0,
+            Self::ClaudeCode(_) | Self::Pi(_) => 0,
         }
     }
     pub fn snapshot(&self) -> ParsedFileSnapshot {
         match self {
             Self::Codex(parser) => ParsedFileSnapshot::Codex(Box::new(parser.snapshot())),
             Self::ClaudeCode(parser) => ParsedFileSnapshot::ClaudeCode(Box::new(parser.snapshot())),
+            Self::Pi(parser) => ParsedFileSnapshot::Pi(Box::new(parser.snapshot.clone())),
         }
     }
 }
@@ -116,6 +127,7 @@ impl ParserState {
 pub enum ParsedFileSnapshot {
     Codex(Box<codex::Snapshot>),
     ClaudeCode(Box<claude_code::Snapshot>),
+    Pi(Box<pi::Snapshot>),
     Antigravity(std::sync::Arc<antigravity::Snapshot>),
 }
 
@@ -137,6 +149,7 @@ pub fn discover(source: &Source, stopped: &AtomicBool) -> Result<Vec<DiscoveredF
     match source.agent {
         AgentKind::Codex => codex::discover(&source.root, stopped),
         AgentKind::ClaudeCode => claude_code::discover(&source.root, stopped),
+        AgentKind::Pi => pi::discover(&source.root, stopped),
         AgentKind::Antigravity => unreachable!("Antigravity uses database discovery"),
     }
 }
@@ -150,6 +163,7 @@ pub fn reconcile(
     match agent {
         AgentKind::Codex => codex::reconcile(snapshots, stopped),
         AgentKind::ClaudeCode => claude_code::reconcile(snapshots, stopped),
+        AgentKind::Pi => pi::reconcile(snapshots, stopped),
         AgentKind::Antigravity => antigravity::reconcile(snapshots, stopped),
     }
 }

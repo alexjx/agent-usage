@@ -1,6 +1,6 @@
 # Agent Usage
 
-A Rust CLI for reporting local Codex CLI, Claude Code, and Google Antigravity usage. See token usage and estimated API-equivalent cost by agent, provider, model, and service mode, or watch each agent's activity independently in a live terminal monitor.
+A Rust CLI for reporting local Codex CLI, Claude Code, Google Antigravity, and Pi usage. See token usage and estimated API-equivalent cost by agent, provider, model, and service mode, or watch each agent's activity independently in a live terminal monitor.
 
 Usage reports and the live monitor read local session data offline. The separate Antigravity quota command uses your existing Antigravity CLI sign-in.
 
@@ -36,13 +36,24 @@ agent-usage monitor                        # live view with independent agent ac
 agent-usage sources                        # inspect configured and discoverable sources
 agent-usage daily --agent claude-code      # Claude Code only
 agent-usage daily --agent agy --no-cost    # Antigravity only
+agent-usage models --agent pi --all        # Pi usage across all retained sessions
 ```
 
-When no sources are configured, Agent Usage includes available native Codex, Claude Code, and Antigravity sources. Codex uses `CODEX_HOME` or `~/.codex`. Claude Code uses `CLAUDE_CONFIG_DIR` or `~/.claude`. Explicit environment roots are retained when temporarily unreadable. Missing conventional directories are skipped.
+When no sources are configured, Agent Usage includes available native Codex, Claude Code, Antigravity, and Pi sources. Codex uses `CODEX_HOME` or `~/.codex`. Claude Code uses `CLAUDE_CONFIG_DIR` or `~/.claude`. Explicit environment roots are retained when temporarily unreadable. Missing conventional directories are skipped.
 
 ## Agents and sources
 
-Each source declares one agent (`codex`, `claude-code`, or `antigravity`) and a data root. All three share reporting, pricing, monitoring, and exports. Session and event identities are scoped to their agent. `--agent agy` is an alias for `--agent antigravity`. Configuration and exports use `antigravity`.
+Each source declares one agent (`codex`, `claude-code`, `antigravity`, or `pi`) and a data root. All four share reporting, pricing, monitoring, and exports. Session and event identities are scoped to their agent. `--agent agy` is an alias for `--agent antigravity`. Configuration and exports use `antigravity`.
+
+Pi reads JSONL sessions under `~/.pi/agent/sessions/`. Set `PI_CODING_AGENT_DIR` to change the agent directory. `PI_CODING_AGENT_SESSION_DIR` takes precedence and points directly to sessions. For a custom Pi `--session-dir` or `sessionDir` setting, pass that directory as `--root`. If you already have saved sources, run `agent-usage sources --agent pi` and enable the listed name.
+
+```sh
+agent-usage sessions --agent pi --all
+agent-usage daily --agent pi --root ~/pi-sessions --last 7
+agent-usage monitor --agent pi
+```
+
+Pi reports count all retained branches. When both a fork and its parent are present, copied entries count once under the parent. The explorer displays retained messages in file order. Costs use Agent Usage’s rate table, so unknown provider/model pairs and writes without a verified rate can remain unpriced. See [Pi session accounting](docs/pi-support.md) for the format and verification results.
 
 Native Antigravity roots are `~/.gemini/antigravity`, `~/.gemini/antigravity-cli`, and `~/.gemini/antigravity-ide`. Roots with a `conversations/` directory are included by default with an empty source config. When sources are saved, enable a discovered root by the name shown by `agent-usage sources --agent agy` to add it to default reports. An explicit root can be the product data directory or its `conversations/` directory.
 
@@ -136,7 +147,7 @@ Terminal reports group models by agent and show plain model names. Daily and mon
 
 Bare `agent-usage` and `daily` report **since the most recent Codex quota reset** when every selected source is Codex. `~` marks an estimated reset. Without usable reset data—or when selected sources disagree—they fall back to the last 7 days, including today.
 
-Selecting Claude Code or Antigravity changes the default to the **last seven calendar days**, even if that agent has no events. A mixed selection reports the basis `last_7_days_multi_agent`. A Claude-only or Antigravity-only selection reports `last_7_days_no_quota_capability` for local reset history.
+Selecting Claude Code, Antigravity, or Pi changes the default to the **last seven calendar days**, even if that agent has no events. A mixed selection reports the basis `last_7_days_multi_agent`. Selecting just one of those three agents reports `last_7_days_no_quota_capability` for local reset history.
 
 ```sh
 agent-usage daily --last 7 --mode fast
@@ -167,7 +178,7 @@ agent-usage session claude-code:session-123 --conversation
 agent-usage session claude-code:session-123:agent-456 --conversation --format json
 ```
 
-For Codex and Claude Code, select a row with arrows or `j`/`k` in the sessions viewer and press **Enter** to read its retained conversation. `Esc` returns to the same row and `q` quits. `--pager never` keeps normal linear output. Antigravity supports session usage reports, with conversation text unavailable.
+For Codex, Claude Code, and Pi, select a row with arrows or `j`/`k` in the sessions viewer and press **Enter** to read its retained conversation. `Esc` returns to the same row and `q` quits. `--pager never` keeps normal linear output. Antigravity supports session usage reports, with conversation text unavailable.
 
 The reader shows user and assistant messages, with a turn outline on wide terminals. Tools and long output start collapsed. Use `Tab` to focus a block and Enter to expand it, `t` to show tools, `[`/`]` to jump turns, **m/M** to move between turns matching the selected model/mode, `/` to search text or model labels, `n`/`N` for matches, and `i` for session/source details. `r` reloads changed logs. Ctrl+C cancels loading and restores the terminal.
 
@@ -177,7 +188,7 @@ Piped output and `--pager never` produce the full conversation. JSON wraps `conv
 
 ### Quota status and forecasts
 
-Reports and monitor show quota status from Codex's recorded snapshots. Local Claude Code and Antigravity sources report `unsupported` for recorded quota. Codex snapshots stay separate by source because the logs lack account identity.
+Reports and monitor show quota status from Codex's recorded snapshots. Local Claude Code, Antigravity, and Pi sources report `unsupported` for recorded quota. Codex snapshots stay separate by source because the logs lack account identity.
 
 To see current Antigravity account quota, use a signed-in `agy` version 1.5.22 or later. The command shows the account's model groups, quota windows, remaining percentages, and reset times.
 
@@ -201,7 +212,7 @@ Quota processing never expands file discovery: default daily keeps its seven-day
 | `--since DATE --until DATE` | Inclusive date bounds, in `YYYY-MM-DD` format |
 | `--all` | All retained usage |
 | `--timezone ZONE` | Date boundaries, e.g. `Asia/Shanghai`; defaults to config or host timezone |
-| `--agent NAME` | `codex`, `claude-code`, or `antigravity` (`agy`). Repeat to combine. |
+| `--agent NAME` | `codex`, `claude-code`, `antigravity` (`agy`), or `pi`. Repeat to combine. |
 | `--model ID` | Exact recorded model ID; repeat to include several |
 | `--mode fast` | Recorded mode: `regular`, `fast`, `flex`, `ultrafast`, `batch`, or `unknown` |
 | `--session SELECTOR` | Qualified session selector or unique bare ID; repeat for several |
@@ -263,6 +274,7 @@ The screen places today's summary and live rates at the top, then the agent char
 | `Codex tok/s` | Estimated output tokens per second, timed from a logged turn start, matched tool results, or recorded inter-agent input to recorded response usage. The chart uses visible-text timing when only a message's duration is available. |
 | `Claude tok/s` | Estimated output tokens per second, timed from the matching API request to its last recorded assistant block, including first-output latency |
 | `Antigravity logged tok/s` | Output tokens per second calculated from recent recorded usage |
+| `Pi tok/s` | Assistant output divided by Pi’s recorded request duration. Older messages use logged throughput |
 
 Charts show up to **180 time bins** reconstructed from today's records, about six minutes at the default 2s interval. The horizontal labels show elapsed time up to `now` for the bins visible at the current terminal width. A completed output fills the bins it overlaps at the rate estimated from its own duration. Each bin averages concurrent outputs by their active time. When the visible range has no timed estimates, the chart shows `logged tok/s` from a trailing window of 10 seconds or one bin, whichever is longer. Newly completed outputs can fill earlier bins. Bars sit above a continuous zero line. Midnight resets totals and chart history.
 
@@ -351,7 +363,7 @@ agent-usage monitor --help
 - **A price is missing:** inspect `pricing`, provide an override, set `pricing_provider`, or use `--no-cost`.
 - **Claude quota is unsupported:** this is intentional; local Claude logs do not contain a reliable allowance snapshot.
 - **Data is partial:** inspect `doctor` and per-source coverage. Deleted logs, incomplete writes, unsupported records, conflicting copies, and unreadable sources can limit coverage. Excluded usage is counted separately.
-- **Imported logs seem missing:** date-limited Codex and Claude Code reports filter file modification times before parsing. Reports allow a 48-hour buffer, and monitor allows 12 hours before today's midnight. Use an all-time report to inspect imported logs whose old modification times fall outside the filter. Antigravity date filters use recorded event times directly.
+- **Imported logs seem missing:** date-limited Codex, Claude Code, and Pi reports filter file modification times before parsing. Reports allow a 48-hour buffer, and monitor allows 12 hours before today's midnight. Use an all-time report to inspect imported logs whose old modification times fall outside the filter. Antigravity date filters use recorded event times directly.
 
 Session files are read-only. Reports reconstruct retained local data rather than querying an account.
 

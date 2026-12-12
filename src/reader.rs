@@ -624,7 +624,9 @@ impl Reader {
 fn capability(agent: AgentKind) -> QuotaCapability {
     match agent {
         AgentKind::Codex => QuotaCapability::RecordedSnapshots,
-        AgentKind::ClaudeCode | AgentKind::Antigravity => QuotaCapability::Unsupported,
+        AgentKind::ClaudeCode | AgentKind::Antigravity | AgentKind::Pi => {
+            QuotaCapability::Unsupported
+        }
     }
 }
 

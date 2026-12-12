@@ -120,6 +120,8 @@ fn history(
                 (AgentKind::ClaudeCode, true) => "Claude logged tok/s",
                 (AgentKind::Antigravity, false) => "Antigravity tok/s",
                 (AgentKind::Antigravity, true) => "Antigravity logged tok/s",
+                (AgentKind::Pi, false) => "Pi tok/s",
+                (AgentKind::Pi, true) => "Pi logged tok/s",
             };
             (title, title, title)
         }

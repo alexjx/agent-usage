@@ -1,6 +1,6 @@
 # Session conversation explorer
 
-Status: implemented for Codex and Claude Code. The original approved interaction design is retained below.
+Status: implemented for Codex, Claude Code, and Pi. The original approved interaction design is retained below.
 
 Implementation notes:
 

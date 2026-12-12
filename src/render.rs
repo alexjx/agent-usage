@@ -798,7 +798,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
             .iter()
             .any(|source| source.agent != AgentKind::Codex)
         {
-            details.push("Daily defaults to Last 7 days when Claude or Antigravity is selected. Explicit dates override this.".into());
+            details.push("Daily defaults to Last 7 days when Claude, Antigravity, or Pi is selected. Explicit dates override this.".into());
         } else {
             details.push("Daily defaults to the most recent reset (including short-term quotas) found in already loaded logs. ~ marks an inferred reset; unavailable, expired, or conflicting reset data falls back to seven days. Explicit dates override this. File discovery is never expanded for quotas.".into());
         }
