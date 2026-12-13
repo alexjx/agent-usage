@@ -93,6 +93,10 @@ fn counts_fork_history_once_and_keeps_unrelated_ids_separate() {
     assert_eq!(scan.events.len(), 3);
     assert_eq!(scan.message_timings.len(), 3);
     assert_eq!(scan.coverage.duplicates, 3);
+    let cli = Cli::parse_from(["agent-usage", "models", "--all"]);
+    let prices = agent_usage::pricing::Pricer::load_current(None).unwrap();
+    let report = report::build(&cli, UTC, &scan, Some(&prices), Utc::now()).unwrap();
+    assert_eq!(report.totals.cost_usd, Some(2997.into()));
     assert_eq!(
         scan.events
             .iter()
@@ -135,4 +139,106 @@ fn monitor_counts_newly_completed_records_only_once() {
         assert_eq!(activity.agent, AgentKind::Pi);
         assert_eq!(activity.window_output_tokens, expected);
     }
+}
+
+fn pi_report(entry: Value, args: &[&str]) -> std::process::Output {
+    let dir = tempdir().unwrap();
+    let header = json!({"type":"session","version":3,"id":"s","cwd":"/project"});
+    fs::write(dir.path().join("s.jsonl"), format!("{header}\n{entry}\n")).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_agent-usage"))
+        .arg("--config")
+        .arg(dir.path().join("config.toml"))
+        .args([
+            "models", "--agent", "pi", "--all", "--format", "json", "--root",
+        ])
+        .arg(dir.path())
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn totals(entry: &Value, args: &[&str]) -> Value {
+    let result = pi_report(entry.clone(), args);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    serde_json::from_slice::<Value>(&result.stdout).unwrap()["totals"].take()
+}
+
+#[test]
+fn pi_cost_precedence_and_explicit_repricing() {
+    let entry = message("a", 5);
+    let recorded = totals(&entry, &["--strict"]);
+    assert_eq!(recorded["cost_usd"], "999");
+    assert_eq!(recorded["rate_ids"], json!(["pi:recorded"]));
+    let dir = tempdir().unwrap();
+    let rates = dir.path().join("rates.toml");
+    fs::write(
+        &rates,
+        r#"[[rates]]
+provider="openai"
+model="gpt-5.4"
+input="1"
+output="2"
+cached="1"
+"#,
+    )
+    .unwrap();
+    let args = ["--pricing-file", rates.to_str().unwrap()];
+    assert_eq!(totals(&entry, &args)["cost_usd"], "0.000023");
+    let mut writes = entry.clone();
+    writes["message"]["usage"]["cacheWrite"] = json!(1);
+    assert_eq!(totals(&writes, &args)["cost_usd"], "999");
+    let dated = totals(&entry, &["--pricing-date", "2026-11-04"]);
+    assert_eq!(dated["cost_usd"], "0.00010075");
+    assert_eq!(
+        totals(&entry, &["--pricing-date", "2000-01-01"])["pricing_status"],
+        "unpriced"
+    );
+}
+
+#[test]
+fn pi_catalog_prices_all_four_buckets_and_separates_provider_charges() {
+    let mut entry = message("a", 5);
+    let msg = &mut entry["message"];
+    msg["provider"] = json!("openrouter");
+    msg["model"] = json!("anthropic/claude-3-haiku");
+    msg["usage"]["cost"] = json!({"total":0.42,"totalFromProvider":true});
+    msg["usage"]["cacheWrite"] = json!(2);
+    let t = totals(&entry, &[]);
+    // 10 * .25 + 5 * 1.25 + 3 * .03 + 2 * .3 per million.
+    assert_eq!(t["cost_usd"], "0.00000944");
+    assert_eq!(t["provider_reported_usd"], "0.42");
+    assert!(t["rate_ids"][0]
+        .as_str()
+        .unwrap()
+        .ends_with(":openrouter/anthropic/claude-3-haiku"));
+    let disabled = totals(&entry, &["--no-cost"]);
+    assert_eq!(disabled["pricing_status"], "disabled");
+    assert!(disabled.get("provider_reported_usd").is_none());
+    entry["message"]["model"] = json!("unknown-model");
+    let t = totals(&entry, &[]);
+    assert_eq!(t["provider_reported_usd"], "0.42");
+    assert_eq!(t["pricing_status"], "unpriced");
+}
+
+#[test]
+fn pi_zero_falls_back_to_vendor_without_changing_provider_or_version() {
+    let mut entry = message("a", 5);
+    entry["message"]["provider"] = json!("github-copilot");
+    entry["message"]["usage"]["cost"]["total"] = json!(0);
+    let t = totals(&entry, &[]);
+    assert_eq!(t["providers"], json!(["github-copilot"]));
+    assert_eq!(t["cost_usd"], "0.00010075");
+    assert_eq!(t["pricing_status"], "assumed");
+    assert!(t["rate_ids"][0].as_str().unwrap().starts_with("openai-"));
+    let strict = pi_report(entry.clone(), &["--strict"]);
+    assert!(!strict.status.success());
+    assert!(String::from_utf8_lossy(&strict.stderr).contains("unpriced or assumed"));
+    entry["message"]["model"] = json!("openai/gpt-5-4");
+    assert_eq!(totals(&entry, &[])["cost_usd"], "0.00010075");
+    entry["message"]["model"] = json!("openai/gpt-5-999");
+    assert_eq!(totals(&entry, &[])["pricing_status"], "unpriced");
 }

@@ -463,6 +463,7 @@ impl Parser {
             mode,
             project: record.cwd.clone(),
             usage,
+            pi_cost: None,
             cache_writes: Some(breakdown),
             source: self.source.clone(),
             origins: BTreeSet::from([self.source.clone()]),

@@ -553,6 +553,7 @@ fn reconcile_session(
             tier: None,
             mode: UsageMode::Unknown,
             project: session.project.clone(),
+            pi_cost: None,
             cache_writes: usage
                 .cache_write
                 .filter(|&tokens| tokens > 0)

@@ -745,6 +745,7 @@ impl Parser {
             tier,
             project: self.current.project.clone(),
             usage,
+            pi_cost: None,
             cache_writes,
             source: self.source.clone(),
             origins: BTreeSet::from([self.source.clone()]),

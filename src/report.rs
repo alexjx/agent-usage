@@ -183,6 +183,8 @@ pub struct Counts {
     pub events: usize,
     pub sessions: usize,
     pub cost_usd: Option<Decimal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_reported_usd: Option<Decimal>,
     pub priced_tokens: u64,
     pub unpriced_tokens: u64,
     pub assumed_events: usize,
@@ -219,6 +221,14 @@ impl Counts {
         self.reasoning_missing += usize::from(u.reasoning.is_none());
         self.events += 1;
         if let Some(estimate) = estimate {
+            if let Some(charge) = event.pi_cost.as_ref().filter(|c| c.from_provider) {
+                self.provider_reported_usd = Some(
+                    self.provider_reported_usd
+                        .unwrap_or_default()
+                        .checked_add(charge.total)
+                        .context("provider charge overflow")?,
+                );
+            }
             if let Some(cost) = estimate.cost {
                 self.cost_usd = Some(
                     self.cost_usd
@@ -734,6 +744,7 @@ mod tests {
                 output: 20,
                 reasoning: Some(10),
             },
+            pi_cost: None,
             cache_writes: None,
             source: "fixture".into(),
             origins: BTreeSet::new(),

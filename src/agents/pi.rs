@@ -6,11 +6,12 @@ use super::{
 use crate::{
     cancel,
     model::{
-        AgentKind, CacheWriteBreakdown, Coverage, EventKey, MessageTiming, SessionFile,
+        AgentKind, CacheWriteBreakdown, Coverage, EventKey, MessageTiming, PiCost, SessionFile,
         SessionInfo, SessionKey, TimingBasis, Usage, UsageEvent, UsageMode,
     },
 };
 use anyhow::{Context, Result};
+use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -81,6 +82,19 @@ impl Counters {
         };
         Some((usage, writes))
     }
+}
+
+// Optional cost metadata must never invalidate usable token counters.
+fn recorded_cost(cost: &Value) -> Option<PiCost> {
+    let total = cost["total"]
+        .as_number()?
+        .to_string()
+        .parse::<Decimal>()
+        .ok()?;
+    (total >= Decimal::ZERO).then_some(PiCost {
+        total,
+        from_provider: cost["totalFromProvider"] == true,
+    })
 }
 
 #[derive(Clone)]
@@ -189,6 +203,7 @@ impl Parser {
                 mode: UsageMode::Unknown,
                 project: info.project.clone(),
                 usage,
+                pi_cost: recorded_cost(&payload["usage"]["cost"]),
                 cache_writes: Some(writes),
                 source: self.source.clone(),
                 origins: info.origins.clone(),
@@ -397,7 +412,7 @@ mod tests {
 
     #[test]
     fn counts_only_billable_entries_across_branches() {
-        let usage = json!({"input":10,"cacheRead":4,"cacheWrite":5,"cacheWrite1h":3,"output":8,"reasoning":2,"totalTokens":27});
+        let usage = json!({"input":10,"cacheRead":4,"cacheWrite":5,"cacheWrite1h":3,"output":8,"reasoning":2,"totalTokens":27,"cost":{"total":0.125,"totalFromProvider":true}});
         let time = "2026-11-04T00:00:00Z";
         let parser = parse(&[
             json!({"type":"session","version":3,"id":"s","cwd":"/work"}),
@@ -412,6 +427,11 @@ mod tests {
         assert!(!parser.coverage.incomplete());
         let entries = parser.snapshot.entries;
         assert_eq!(entries.len(), 5);
+        assert!(entries.iter().all(|entry| entry.event.pi_cost
+            == Some(PiCost {
+                total: Decimal::new(125, 3),
+                from_provider: true,
+            })));
         let e = &entries[0].event;
         assert_eq!(e.model, "actual");
         assert_eq!(e.usage.input, 19);
@@ -423,6 +443,43 @@ mod tests {
         );
         assert_eq!(entries[1].event.model, "unknown");
         assert_eq!(entries[2].event.provider, "p");
+    }
+
+    #[test]
+    fn preserves_cost_provenance_without_requiring_valid_cost_for_usage() {
+        let mut records = vec![json!({"type":"session","id":"s"})];
+        for cost in [
+            json!({"total":0,"totalFromProvider":true}),
+            json!({"total":1.2e-7}),
+            json!({"total":0,"totalFromProvider":false}),
+            json!({"total":-1}),
+            json!({"total":"0.25","totalFromProvider":true}),
+            json!({"input":0.25}),
+            json!(null),
+        ] {
+            records.push(json!({"type":"usage","timestamp":"2026-11-04T00:00:00Z",
+                "usage":{"input":1,"output":0,"cost":cost}}));
+        }
+        let parser = parse(&records);
+        assert!(!parser.coverage.incomplete());
+        let costs: Vec<_> = parser
+            .snapshot
+            .entries
+            .iter()
+            .map(|entry| entry.event.pi_cost.map(|c| (c.total, c.from_provider)))
+            .collect();
+        assert_eq!(
+            costs,
+            [
+                Some((Decimal::ZERO, true)),
+                Some((Decimal::new(12, 8), false)),
+                Some((Decimal::ZERO, false)),
+                None,
+                None,
+                None,
+                None,
+            ]
+        );
     }
 
     #[test]

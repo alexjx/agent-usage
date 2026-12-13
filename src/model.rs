@@ -362,6 +362,13 @@ impl CacheWriteBreakdown {
     }
 }
 
+/// Pi's recorded USD total, which can be an estimate or a provider charge.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PiCost {
+    pub total: rust_decimal::Decimal,
+    pub from_provider: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UsageEvent {
     pub id: EventKey,
@@ -374,6 +381,8 @@ pub struct UsageEvent {
     pub mode: UsageMode,
     pub project: Option<String>,
     pub usage: Usage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pi_cost: Option<PiCost>,
     /// `None` means the adapter did not record a TTL breakdown (legacy Codex
     /// retention semantics); `Some` is authoritative.
     #[serde(default, skip_serializing_if = "Option::is_none")]

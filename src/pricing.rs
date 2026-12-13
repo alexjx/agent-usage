@@ -15,6 +15,8 @@ use std::{
     path::Path,
 };
 
+mod pi;
+
 const BUNDLE: &str = include_str!("../data/pricing.toml");
 const LEGACY_WRITE_TTL_SECONDS: u64 = 1800;
 
@@ -378,6 +380,9 @@ impl Pricer {
         if let Err(error) = event.usage.validate() {
             return Estimate::unpriced(error.to_string(), assumptions, None);
         }
+        if event.id.agent == AgentKind::Pi && self.current_snapshot {
+            return self.estimate_pi(event, pricing_provider);
+        }
         let provider = if event.provider != "unknown" {
             if let Some(fallback) = pricing_provider {
                 if fallback != event.provider {
@@ -492,6 +497,10 @@ impl Pricer {
                 None,
             );
         };
+        Self::price_rate(event, rate, assumptions)
+    }
+
+    fn price_rate(event: &UsageEvent, rate: &Rate, mut assumptions: Vec<String>) -> Estimate {
         let id = Some(rate.id.clone());
         let cached = match event.usage.cached {
             Some(value) => value,
@@ -660,6 +669,7 @@ mod tests {
                 output: 20_000,
                 reasoning: Some(12_000),
             },
+            pi_cost: None,
             cache_writes: None,
             source: "test".into(),
             origins: BTreeSet::new(),

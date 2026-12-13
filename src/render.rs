@@ -10,12 +10,36 @@ fn agent_name(agent: &str) -> &str {
     agent.parse().map(AgentKind::display_name).unwrap_or(agent)
 }
 fn row_label(row: &crate::report::Row, grouped: bool) -> String {
-    if !grouped {
+    let pi = row.dimensions.get("agent").map(String::as_str) == Some("pi")
+        || (row.counts.agents.len() == 1 && row.counts.agents.contains("pi"));
+    if !grouped && !pi {
         return row.label();
     }
     let mut display = row.clone();
+    if pi {
+        for key in ["provider", "model"] {
+            if let Some(value) = display.dimensions.get_mut(key) {
+                if value == "unknown" {
+                    *value = "-".into();
+                }
+            }
+        }
+        if let (Some(provider), Some(model)) = (
+            display.dimensions.get("provider").cloned(),
+            display.dimensions.get_mut("model"),
+        ) {
+            if provider != "-" || model != "-" {
+                *model = format!("{provider}/{model}");
+            }
+            display.dimensions.remove("provider");
+        }
+    } else {
+        display.dimensions.remove("provider");
+    }
+    if !grouped {
+        return display.label();
+    }
     display.dimensions.remove("agent");
-    display.dimensions.remove("provider");
     format!(
         "{}{}",
         if row.dimensions.contains_key("day") || row.dimensions.contains_key("month") {
@@ -368,7 +392,8 @@ fn mode_label(counts: &Counts) -> &str {
         Some("ultrafast") => "Ultrafast",
         Some("batch") => "Batch",
         _ if counts.agents.len() == 1
-            && counts.agents.contains(AgentKind::Antigravity.as_str()) =>
+            && (counts.agents.contains(AgentKind::Antigravity.as_str())
+                || counts.agents.contains(AgentKind::Pi.as_str())) =>
         {
             ""
         }
@@ -2108,10 +2133,14 @@ mod agent_layout_tests {
 #[cfg(test)]
 mod report_agent_sections_tests {
     use super::*;
+    use crate::{
+        model::Scan,
+        report::{self, Row},
+    };
     use clap::Parser;
 
     #[test]
-    fn antigravity_unknown_mode_is_blank_in_table_and_stacked_views() {
+    fn antigravity_and_pi_unknown_modes_are_blank_in_table_and_stacked_views() {
         for command in ["models", "monitor"] {
             let mut cli =
                 Cli::parse_from(["agent-usage", command, "--no-cost", "--color", "never"]);
@@ -2123,7 +2152,11 @@ mod report_agent_sections_tests {
                 chrono::Utc::now(),
             )
             .unwrap();
-            for (agent, model) in [("codex", "gpt-example"), ("antigravity", "gemini-example")] {
+            for (agent, model) in [
+                ("codex", "gpt-example"),
+                ("antigravity", "gemini-example"),
+                ("pi", "pi-example"),
+            ] {
                 report.rows.push(crate::report::Row {
                     dimensions: [
                         ("agent".into(), agent.into()),
@@ -2154,6 +2187,68 @@ mod report_agent_sections_tests {
                 assert_eq!(view.body.join("\n").matches("Unknown").count(), 1);
             }
         }
+    }
+
+    #[test]
+    fn pi_labels_qualify_models_without_changing_session_selection() {
+        let cli = Cli::parse_from(["agent-usage", "sessions", "--all", "--color", "never"]);
+        let mut report = report::build(
+            &cli,
+            chrono_tz::UTC,
+            &Scan::default(),
+            None,
+            chrono::Utc::now(),
+        )
+        .unwrap();
+        for provider in ["openai", "custom", "unknown"] {
+            report.rows.push(Row {
+                dimensions: [
+                    ("agent".into(), "pi".into()),
+                    ("session".into(), "pi:s".into()),
+                    ("provider".into(), provider.into()),
+                    ("model".into(), "gpt-5.4".into()),
+                ]
+                .into(),
+                counts: Counts::default(),
+            });
+        }
+        let v = view(&cli, &report, &Style::new(&cli, false), 120, false);
+        for (selection, row) in v.session_rows.iter().zip(&report.rows) {
+            let provider = match row.dimensions["provider"].as_str() {
+                "unknown" => "-",
+                value => value,
+            };
+            assert!(v.body[selection.start].starts_with(&format!("  pi:s / {provider}/gpt-5.4")));
+            assert_eq!(selection.model.as_deref(), Some("gpt-5.4"));
+        }
+        assert_eq!(v.session_rows.len(), 3);
+    }
+
+    #[test]
+    fn pi_labels_respect_custom_group_dimensions() {
+        let mut row = Row {
+            dimensions: [
+                ("provider".into(), "custom".into()),
+                ("model".into(), "org/model".into()),
+            ]
+            .into(),
+            counts: Counts {
+                agents: ["pi".into()].into(),
+                ..Default::default()
+            },
+        };
+        assert_eq!(row_label(&row, false), "custom/org/model");
+        row.dimensions.insert("agent".into(), "pi".into());
+        row.dimensions.remove("provider");
+        assert_eq!(row_label(&row, true), "  org/model");
+        row.dimensions.remove("model");
+        row.dimensions.insert("provider".into(), "custom".into());
+        assert_eq!(row_label(&row, true), "  custom");
+        row.dimensions.insert("model".into(), "unknown".into());
+        assert_eq!(row_label(&row, true), "  custom/-");
+        assert_eq!(row.dimensions["model"], "unknown");
+        row.dimensions.insert("provider".into(), "unknown".into());
+        assert_eq!(row_label(&row, true), "  -");
     }
 
     #[test]

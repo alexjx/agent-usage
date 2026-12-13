@@ -23,6 +23,18 @@ Normalize input as `input + cacheRead + cacheWrite`. Add `output` once for total
 
 Compaction retains earlier entries. Its `tokensBefore` measures context size. Count only the summary’s own usage as new work. Context edits affect future prompts and leave historical usage intact. [Entry semantics][format].
 
+## Pricing
+
+The CLI selects one price for the whole event. A matching `--pricing-file` override wins if it covers the recorded usage. Next comes a positive `usage.cost.total` saved by Pi. When `totalFromProvider` is true, the amount goes only into the separate JSON field `provider_reported_usd`, including an explicit zero. The CLI still estimates the event's API-equivalent cost independently.
+
+For missing or zero estimates, the CLI tries the exact provider and model in the curated rate table, then in [Pi's embedded snapshot](../data/pi-pricing.json). The snapshot prices fresh input, output, cache reads and cache writes separately per million tokens. A zero total from the snapshot cannot establish that usage was free.
+
+As a last resort the CLI matches the same model across provider prefixes and dotted or dashed versions. It favors the recorded provider, then the original vendor when recognized, then the median whole-event estimate across providers. These guesses retain the original model and provider, display `*`, and fail `--strict`. Unresolved events show `n/a`. JSON `rate_ids` identifies saved estimates as `pi:recorded` and catalog rates as `pi@version:provider/model`.
+
+`--pricing-date` restricts estimates to applicable dated or explicitly configured rates, bypassing saved estimates and the undated Pi catalog. `--no-cost` skips both estimates and provider charges.
+
+The snapshot comes from `@earendil-works/pi-ai`. To refresh it, update the version and npm integrity digest in [the generator](../scripts/update-pi-pricing.mjs), run `node scripts/update-pi-pricing.mjs`, then run `cargo test --locked --test pi`. Normal builds and reports require no Pi installation, Node.js or pricing service.
+
 ## Reconciling copies
 
 Pi’s `/tree` keeps branches together. A new branch file can preserve entry IDs and timestamps while changing `parentId` around labels. A full fork copies all non-header entries under a new session ID. Pi checks short entry IDs for uniqueness within a session. [Branch commands][branches], [branch writer][branch], [full fork][fork], [ID generator][ids].

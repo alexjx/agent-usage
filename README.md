@@ -53,7 +53,7 @@ agent-usage daily --agent pi --root ~/pi-sessions --last 7
 agent-usage monitor --agent pi
 ```
 
-Pi reports count all retained branches. When both a fork and its parent are present, copied entries count once under the parent. The explorer displays retained messages in file order. Costs use Agent Usage’s rate table, so unknown provider/model pairs and writes without a verified rate can remain unpriced. See [Pi session accounting](docs/pi-support.md) for the format and verification results.
+Pi reports count all retained branches. When both a fork and its parent are present, copied entries count once under the parent. The explorer displays retained messages in file order. Pi costs use saved estimates and offline pricing fallbacks. See [Pi session accounting](docs/pi-support.md) for the pricing rules and session format.
 
 Native Antigravity roots are `~/.gemini/antigravity`, `~/.gemini/antigravity-cli`, and `~/.gemini/antigravity-ide`. Roots with a `conversations/` directory are included by default with an empty source config. When sources are saved, enable a discovered root by the name shown by `agent-usage sources --agent agy` to add it to default reports. An explicit root can be the product data directory or its `conversations/` directory.
 
@@ -135,7 +135,7 @@ agent-usage models --agent claude-code --root /path/to/.claude --all
 
 ## Reports
 
-Terminal reports group models by agent and show plain model names. Daily and monthly reports nest these groups within each date or month and retain one subtotal per period. Provider metadata remains available in structured exports.
+Terminal reports group models by agent. Pi rows show `provider/model` and other agents show plain model names. Daily and monthly reports nest these groups within each date or month and retain one subtotal per period. Structured exports keep provider and model separate.
 
 | Command | Shows |
 | --- | --- |
@@ -285,14 +285,16 @@ The default refresh is `2s`; `--interval` accepts seconds or milliseconds from `
 
 ## Cost estimates and token counts
 
-Costs are **API-equivalent token estimates in USD**, using current bundled prices for all session dates. They are not subscription charges, an account balance, or an invoice. Tool fees, taxes, and negotiated discounts are excluded. Inspect the bundled snapshot with:
+Costs are **API-equivalent token estimates in USD**. By default, Pi prefers estimates saved in the session. Other agents use current bundled prices for all session dates. Tool fees, taxes, subscriptions and negotiated discounts are outside the scope of these estimates. Inspect the curated snapshot with:
 
 ```sh
 agent-usage pricing
 agent-usage models --all --no-cost
 ```
 
-The bundle includes verified OpenAI, Google, and Anthropic rates plus common third-party Anthropic-compatible models used through Claude Code:
+For Pi, a complete custom rate takes precedence over a saved estimate. If the estimate is missing or zero, the CLI checks the curated rates and then the embedded Pi catalog. A `*` flags assumptions such as borrowing a price from another provider for the same model. JSON includes the source in `rate_ids` and sums charges explicitly reported by providers separately in `provider_reported_usd`. That sum covers only events that reported a charge. See [Pi pricing](docs/pi-support.md#pricing) for details.
+
+The curated bundle includes verified OpenAI, Google, and Anthropic rates plus common third-party Anthropic-compatible models used through Claude Code:
 
 | Provider | Models |
 | --- | --- |

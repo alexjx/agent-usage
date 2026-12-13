@@ -945,6 +945,7 @@ mod interval_tests {
                 output,
                 ..Default::default()
             },
+            pi_cost: None,
             cache_writes: None,
             source: "local".into(),
             origins: BTreeSet::new(),
@@ -1984,6 +1985,7 @@ mod regression_tests {
                 output: 5,
                 ..Default::default()
             },
+            pi_cost: None,
             cache_writes: None,
             source: "local".into(),
             origins: BTreeSet::new(),

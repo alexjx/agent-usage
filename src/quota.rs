@@ -386,6 +386,7 @@ mod tests {
                 reasoning: Some(output),
                 ..Usage::default()
             },
+            pi_cost: None,
             cache_writes: None,
             source: "wsl".into(),
             origins: BTreeSet::new(),
