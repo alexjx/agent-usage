@@ -110,19 +110,13 @@ fn history(
                 count + 1,
             )
         });
+    let agent_title;
     let (title, compact, minimum) = match kind {
         ChartKind::Logged => ("Logged output tok/s", "Log tok/s", "tok/s"),
         ChartKind::Agent { agent, .. } => {
-            let title = match (agent, uses_fallback) {
-                (AgentKind::Codex, false) => "Codex tok/s",
-                (AgentKind::Codex, true) => "Codex logged tok/s",
-                (AgentKind::ClaudeCode, false) => "Claude tok/s",
-                (AgentKind::ClaudeCode, true) => "Claude logged tok/s",
-                (AgentKind::Antigravity, false) => "Antigravity tok/s",
-                (AgentKind::Antigravity, true) => "Antigravity logged tok/s",
-                (AgentKind::Pi, false) => "Pi tok/s",
-                (AgentKind::Pi, true) => "Pi logged tok/s",
-            };
+            let source = if uses_fallback { "logged " } else { "" };
+            agent_title = format!("{} {source}output tok/s", agent.display_name());
+            let title = agent_title.as_str();
             (title, title, title)
         }
     };
@@ -355,8 +349,10 @@ mod tests {
     fn agent_charts_use_logged_rates_only_without_visible_timed_rates() {
         let (_, style) = fixture(Vec::new());
         for (agent, title) in [
-            (AgentKind::Codex, "Codex tok/s"),
-            (AgentKind::ClaudeCode, "Claude tok/s"),
+            (AgentKind::Codex, "Codex output tok/s"),
+            (AgentKind::ClaudeCode, "Claude output tok/s"),
+            (AgentKind::Antigravity, "Antigravity output tok/s"),
+            (AgentKind::Pi, "Pi output tok/s"),
         ] {
             let mut activity = AgentActivity {
                 agent,
@@ -416,8 +412,8 @@ mod tests {
             activity.fallback_output_speed_history[0] = Some(100.0);
             activity.fallback_output_speed_history[179] = Some(5.0);
             let untimed = agent_history(&activity, interval, &style, 80, 4, false);
-            let agent_name = title.trim_end_matches(" tok/s");
-            assert!(untimed[0].starts_with(&format!("{agent_name} logged tok/s")));
+            let agent_name = title.trim_end_matches(" output tok/s");
+            assert!(untimed[0].starts_with(&format!("{agent_name} logged output tok/s")));
             assert!(untimed[0].contains("avg 5.0") && untimed[0].contains("peak 5.0"));
             assert!(untimed[3].ends_with('█'));
             assert_eq!(untimed[4..], empty[4..]);

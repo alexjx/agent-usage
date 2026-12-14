@@ -274,12 +274,14 @@ The screen places today's summary and live rates at the top, then the agent char
 | --- | --- |
 | `Today 00:00:00–HH:MM:SS` | Tokens and estimated cost from local midnight through the latest snapshot |
 | `2s: +… tokens / +… output / +… USD` | Net changes in total tokens, output tokens, and estimated cost since the previous refresh; `2s` follows `--interval` |
-| `Codex tok/s` | Estimated output tokens per second, timed from a logged turn start, matched tool results, or recorded inter-agent input to recorded response usage. The chart uses visible-text timing when only a message's duration is available. |
-| `Claude tok/s` | Estimated output tokens per second, timed from the matching API request to its last recorded assistant block, including first-output latency |
-| `Antigravity logged tok/s` | Output tokens per second calculated from recent recorded usage |
-| `Pi tok/s` | Assistant output divided by Pi’s recorded request duration. Older messages use logged throughput |
+| `Codex output tok/s` | Estimated output tokens per second, timed from a logged turn start, matched tool results, or recorded inter-agent input to recorded response usage. The chart uses visible-text timing when only a message's duration is available. |
+| `Claude output tok/s` | Estimated output tokens per second, timed from the matching API request to its last recorded assistant block, including first-output latency |
+| `Antigravity logged output tok/s` | Output tokens per second calculated from recent recorded usage |
+| `Pi output tok/s` | Assistant output divided by Pi’s recorded request duration. Older messages use logged throughput |
 
-Charts show up to **180 time bins** reconstructed from today's records, about six minutes at the default 2s interval. The horizontal labels show elapsed time up to `now` for the bins visible at the current terminal width. A completed output fills the bins it overlaps at the rate estimated from its own duration. Each bin averages concurrent outputs by their active time. When the visible range has no timed estimates, the chart shows `logged tok/s` from a trailing window of 10 seconds or one bin, whichever is longer. Newly completed outputs can fill earlier bins. Bars sit above a continuous zero line. Midnight resets totals and chart history.
+The interval token count includes input (including cached input) and output. All agent charts measure output only. `last` is the most recent positive rate in the visible chart.
+
+Charts show up to **180 time bins** reconstructed from today's records, about six minutes at the default 2s interval. The horizontal labels show elapsed time up to `now` for the bins visible at the current terminal width. A completed output fills the bins it overlaps at the rate estimated from its own duration. Each bin averages concurrent outputs by their active time. When the visible range has no timed estimates, the chart shows `logged output tok/s` from a trailing window of 10 seconds or one bin, whichever is longer. Newly completed outputs can fill earlier bins. Bars sit above a continuous zero line. Midnight resets totals and chart history.
 
 JSONL exposes the timing-based rates, fallback throughput, and logged counts in `monitor.agent_activity[].estimated_output_speed_history`, `fallback_output_speed_history`, and `logged_output_tokens_history`. A `null` rate means that series has no value for the bin. `monitor.window_seconds` is the bin width and `window_output_tokens` gives each agent's signed output delta. The Codex `last_message_speed` field gives the latest visible-text estimate and completion timestamp.
 
