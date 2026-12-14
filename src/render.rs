@@ -507,6 +507,58 @@ fn summary_lines(
     }
     lines
 }
+
+struct DayPace {
+    elapsed_ms: u64,
+    day_ms: u64,
+}
+
+impl DayPace {
+    fn at_snapshot(report: &Report) -> Option<Self> {
+        let start = report.period.start?;
+        let end = report.period.end?;
+        let elapsed = (report.generated_at - start).num_milliseconds();
+        if elapsed <= 0 || report.generated_at >= end {
+            return None;
+        }
+        Some(Self {
+            elapsed_ms: elapsed as u64,
+            day_ms: (end - start).num_milliseconds() as u64,
+        })
+    }
+
+    fn cells(&self, counts: &Counts, cli: &Cli, hourly: bool, incomplete: bool) -> Vec<String> {
+        // Project from unrounded row totals, including on 23- and 25-hour days.
+        let mut cells = Vec::new();
+        for millis in [self.day_ms, 3_600_000]
+            .into_iter()
+            .take(if hourly { 2 } else { 1 })
+        {
+            let elapsed = u128::from(self.elapsed_ms);
+            let tokens = (u128::from(counts.total) * u128::from(millis) + elapsed / 2) / elapsed;
+            cells.push(
+                u64::try_from(tokens)
+                    .map(|n| number(n, cli.exact))
+                    .unwrap_or_else(|_| "n/a".into()),
+            );
+            if !cli.no_cost {
+                let cost = counts.cost_usd.and_then(|usd| {
+                    usd.checked_mul(Decimal::from(millis))?
+                        .checked_div(Decimal::from(self.elapsed_ms))
+                });
+                let mut value = money(cost);
+                if cost.is_some()
+                    && (incomplete || counts.assumed_events > 0 || counts.unpriced_tokens > 0)
+                {
+                    value.push('*');
+                }
+                cells.push(value);
+            }
+        }
+        cells
+    }
+}
+
 pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool) -> View {
     let mut h = Vec::new();
     let mut b = Vec::new();
@@ -854,7 +906,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
         widths
     };
     // In monitor, spend space on token values before padding and model names.
-    let (widths, gap, stacked) = loop {
+    let (mut widths, gap, stacked) = loop {
         let widths = widths_for(detailed);
         let remaining = width.saturating_sub(widths.iter().sum::<usize>());
         if id_width + widths.len() * 2 <= remaining {
@@ -886,7 +938,50 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
         detailed = false;
     };
     h.push(String::new());
-    let titles = columns(detailed);
+    let mut titles = columns(detailed);
+    // Only use spare space after the existing model table has been laid out.
+    let mut projection = None;
+    if cli.monitor()
+        && detailed
+        && !stacked
+        && !help
+        && !rows.is_empty()
+        && rows
+            .iter()
+            .all(|(row, _)| row.dimensions.contains_key("model"))
+    {
+        if let Some(pace) = DayPace::at_snapshot(report) {
+            let extra: &[&str] = if cli.no_cost {
+                &["EOD tokens", "Tokens/h"]
+            } else {
+                &["EOD tokens", "EOD USD", "Tokens/h", "USD/h"]
+            };
+            let mut sizes: Vec<_> = extra.iter().map(|title| title.len()).collect();
+            let used = id_width + widths.iter().sum::<usize>() + gap.len() * widths.len();
+            let fits = |sizes: &[usize]| {
+                used + sizes.iter().sum::<usize>() + gap.len() * sizes.len() <= width
+            };
+            let pair = extra.len() / 2;
+            if fits(&sizes[..pair]) {
+                for (row, _) in &rows {
+                    for (size, value) in
+                        sizes
+                            .iter_mut()
+                            .zip(pace.cells(&row.counts, cli, true, incomplete))
+                    {
+                        *size = (*size).max(value.width());
+                    }
+                }
+                if fits(&sizes[..pair]) {
+                    let hourly = fits(&sizes);
+                    let count = if hourly { extra.len() } else { pair };
+                    titles.extend_from_slice(&extra[..count]);
+                    widths.extend_from_slice(&sizes[..count]);
+                    projection = Some((pace, hourly));
+                }
+            }
+        }
+    }
     let summary_layout = SummaryLayout {
         cli,
         style,
@@ -1102,13 +1197,16 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                     b.push(String::new());
                 }
             } else {
-                let vs = values(&row.counts, cli, detailed);
+                let mut vs = values(&row.counts, cli, detailed);
+                if let Some((pace, hourly)) = &projection {
+                    vs.extend(pace.cells(&row.counts, cli, *hourly, incomplete));
+                }
                 let mut line = style.paint("bold", pad(id, id_width, false));
                 for (i, (value, w)) in vs.iter().zip(&widths).enumerate() {
                     line.push_str(gap);
                     let role = if i == 0 && value == "Fast" {
                         "accent"
-                    } else if !cli.no_cost && i == vs.len() - 1 {
+                    } else if matches!(titles[i], "Est. USD" | "EOD USD" | "USD/h") {
                         "cost"
                     } else if titles[i] == "Cached" {
                         "meta"
@@ -1471,6 +1569,138 @@ mod regression_tests {
                     "{output}"
                 );
                 assert!(!output.contains("1543980") && !output.contains("+0.4369"));
+            }
+        }
+    }
+
+    #[test]
+    fn monitor_projects_each_model_only_when_columns_fit() {
+        let mut cli = Cli::parse_from(["agent-usage", "monitor", "--exact", "--color", "never"]);
+        // The repeated hour makes this 2.5 hours into a 25-hour day.
+        let mut report = report::build(
+            &cli,
+            chrono_tz::America::New_York,
+            &Scan::default(),
+            None,
+            "2026-11-01T06:30:00Z".parse().unwrap(),
+        )
+        .unwrap();
+        for (model, total, cents) in [("alpha", 2501, 125), ("beta", 5000, 350)] {
+            report.rows.push(Row {
+                dimensions: [
+                    ("agent".into(), "codex".into()),
+                    ("model".into(), model.into()),
+                ]
+                .into(),
+                counts: Counts {
+                    total,
+                    events: 1,
+                    cost_usd: Some(Decimal::new(cents, 2)),
+                    ..Default::default()
+                },
+            });
+        }
+        report.rows[1].counts.unpriced_tokens = 1;
+        report.rows[1].counts.priced_tokens = 4999;
+        let render = |cli: &Cli, report: &Report, width| {
+            view(cli, report, &Style::new(cli, false), width, false)
+        };
+        let wide = render(&cli, &report, 160);
+        let header = wide.header.last().unwrap();
+        assert!(header.contains("EOD tokens") && header.contains("USD/h"));
+        let cells = |line: &str| {
+            line.split_whitespace()
+                .skip(8)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(cells(&wide.body[1]), "25,010 $12.5000 1,000 $0.5000");
+        assert_eq!(cells(&wide.body[2]), "50,000 $35.0000* 2,000 $1.4000*");
+        let end = header.find("EOD USD").unwrap() + "EOD USD".len();
+        let medium = render(&cli, &report, end);
+        assert!(medium.header.last().unwrap().ends_with("EOD USD"));
+        assert_eq!(cells(&medium.body[1]), "25,010 $12.5000");
+        let narrow = render(&cli, &report, end - 1);
+        assert!(!narrow.header.last().unwrap().contains("EOD"));
+        assert_eq!(wide.footer, narrow.footer);
+        assert_eq!(
+            wide.header.iter().find(|l| l.starts_with("Today")),
+            narrow.header.iter().find(|l| l.starts_with("Today"))
+        );
+        report.rows[0].counts.cost_usd = None;
+        assert_eq!(
+            cells(&render(&cli, &report, 160).body[1]),
+            "25,010 n/a 1,000 n/a"
+        );
+        cli.no_cost = true;
+        cli.exact = false;
+        let tokens = render(&cli, &report, 160);
+        assert!(tokens.body[1]
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .ends_with(&["25.0K", "1,000"]));
+        assert!(!tokens.header.last().unwrap().contains("USD"));
+        report.generated_at = report.period.start.unwrap();
+        assert!(!render(&cli, &report, 160)
+            .header
+            .last()
+            .unwrap()
+            .contains("EOD"));
+    }
+
+    #[test]
+    fn monitor_resizing_reserves_full_table_before_projection_columns() {
+        let mut cli = Cli::parse_from(["agent-usage", "monitor", "--exact", "--color", "never"]);
+        let mut report = report::build(
+            &cli,
+            chrono_tz::UTC,
+            &Scan::default(),
+            None,
+            "2026-11-01T01:00:00Z".parse().unwrap(),
+        )
+        .unwrap();
+        let model = "模型-long-model-name";
+        report.rows.push(Row {
+            dimensions: [("model".into(), model.into())].into(),
+            counts: Counts {
+                total: 123_456_789_012,
+                cost_usd: Some(Decimal::new(123_456_789, 2)),
+                events: 1,
+                ..Default::default()
+            },
+        });
+        for no_cost in [false, true] {
+            cli.no_cost = no_cost;
+            let style = Style::new(&cli, false);
+            let wide = view(&cli, &report, &style, 240, false);
+            let header = wide.header.last().unwrap();
+            let last = if no_cost { "EOD tokens" } else { "EOD USD" };
+            let eod_width = header.find(last).unwrap() + last.len();
+            for width in (35..=header.width() + 1).rev() {
+                let current = view(&cli, &report, &style, width, false);
+                let head = current.header.last().unwrap();
+                assert_eq!(
+                    head.contains("EOD tokens"),
+                    width >= eod_width,
+                    "{width}: {head}"
+                );
+                assert_eq!(
+                    head.contains("Tokens/h"),
+                    width >= header.width(),
+                    "{width}: {head}"
+                );
+                if width >= eod_width {
+                    assert!(head.contains("Input") && current.body[0].contains(model));
+                    assert_eq!(current.body[0].width(), head.width());
+                }
+                for line in current
+                    .header
+                    .iter()
+                    .chain(&current.body)
+                    .chain(&current.footer)
+                {
+                    assert!(line.width() <= width, "{width}: {line}");
+                }
             }
         }
     }

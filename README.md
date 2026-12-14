@@ -266,6 +266,8 @@ Monitor always summarizes **today**, in the selected timezone. It measures each 
 - Monitor request counts use up to four characters, such as `5.8K`, `12K`, or `1.2M`. Use `--exact` for full counts. JSONL always includes exact counts.
 - The per-session 60-second average remains independent.
 
+When space allows, each model row shows projected totals for the next local midnight in `EOD tokens` and `EOD USD`. Each projection uses that row's average since local midnight, including idle time, and accounts for daylight saving changes. Wider terminals also show `Tokens/h` and `USD/h`. For partially priced models, the dollar projection covers only the priced subtotal and carries a `*`.
+
 The screen places today's summary and live rates at the top, then the agent charts, then model sections grouped by agent. Monitor and usage tables show agents with matching usage records in the selected period. JSONL uses the same rule for `monitor.agent_activity`. Model names appear as recorded or normalized by the adapter. The `Interval (2s)` section shows per-agent token and cost deltas at the configured refresh cadence. Interval token counts use K/M/G abbreviations from 1,000 tokens (for example, `+1.2K` or `-3.4M`). `--exact` shows full counts. The full-selection total and controls stay at the bottom. Charts shrink or hide on small terminals, and scrolling keeps updates running.
 
 | Indicator | What it measures |
