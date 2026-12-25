@@ -2838,7 +2838,7 @@ fn time_reports_chart_only_their_own_total_tokens() {
             .split_whitespace()
             .filter(|part| part.starts_with('#'))
             .count();
-        assert_eq!(bars, expected.len(), "{chart}");
+        assert_eq!(bars, 1, "{chart}");
         assert_eq!(
             chart
                 .lines()

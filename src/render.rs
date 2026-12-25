@@ -2529,7 +2529,7 @@ mod report_agent_sections_tests {
     }
 
     #[test]
-    fn wide_terminal_keeps_all_thirty_bars_within_table_width() {
+    fn wide_terminal_keeps_continuous_trend_within_table_width() {
         let cli = Cli::parse_from(["agent-usage", "daily", "--all", "--color", "never"]);
         let mut report = crate::report::build(
             &cli,
@@ -2556,7 +2556,8 @@ mod report_agent_sections_tests {
         assert!(table < 140);
         assert_eq!(chart.iter().map(|line| line.width()).max(), Some(table));
         let bars = chart[chart.len() - 3].rsplit('│').next().unwrap();
-        assert_eq!(bars.chars().filter(|ch| *ch != ' ').count(), 30);
+        assert!(!bars.trim().contains(' '));
+        assert!(bars.trim().width() >= 30);
     }
 
     #[test]
@@ -2582,7 +2583,7 @@ mod report_agent_sections_tests {
             report.subtotals.push(row.clone());
             report.rows.push(row);
         }
-        for (offset, visible) in [(0, 3), (3, 3), (6, 1), (7, 0)] {
+        for (offset, visible) in [(0, 3), (3, 3), (6, 3), (8, 1), (9, 0)] {
             let mut v = view(&cli, &report, &style, 100, false);
             let top = v.chart_anchor;
             let expected = v.body[offset..offset + visible].to_vec();

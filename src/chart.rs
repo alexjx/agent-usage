@@ -26,11 +26,13 @@ pub fn token_totals<'a>(
     let labels = [
         render::number(peak, false),
         String::new(),
+        String::new(),
         if range > 1 {
             render::number(baseline + range / 2, false)
         } else {
             String::new()
         },
+        String::new(),
         String::new(),
         render::number(baseline, false),
     ];
@@ -52,23 +54,36 @@ pub fn token_totals<'a>(
         let col = &mut columns[position(index)];
         *col = Some(total.max(col.unwrap_or(0)));
     }
-    let spacing = span / last.max(1);
-    let radius = (spacing.saturating_sub(2) / 2)
-        .min(2)
-        .min(label_width.saturating_sub(1) / 2);
-    let mut grid = vec![vec![' '; plot]; height];
+    // Connect observed heights in screen space only. Each original point
+    // stays on the outline, including sharp changes between adjacent dates.
+    let mut heights = vec![0; plot];
+    let mut previous = None;
     for (x, total) in columns.into_iter().enumerate() {
         let Some(total) = total else { continue };
         let scaled = (total - baseline) as u128 * height as u128 * 8;
         let units = ((scaled + range as u128 / 2) / range as u128) as usize;
         let units = units.max(usize::from(total > baseline));
-        for (level, row) in grid.iter_mut().rev().enumerate() {
-            let fill = units.saturating_sub(level * 8).min(8);
-            row[x - radius..=x + radius].fill(bar_glyph(fill, ascii));
+        if let Some((start, left)) = previous {
+            let distance = x - start;
+            for (i, cell) in heights[start..x].iter_mut().enumerate() {
+                *cell = (left * (distance - i) + units * i + distance / 2) / distance;
+            }
         }
+        heights[x] = units;
+        previous = Some((x, units));
+    }
+    if last == 0 {
+        let center = position(0);
+        let units = heights[center];
+        heights[center - 2..=center + 2].fill(units);
     }
     let mut lines = vec![style.paint("bold", title)];
-    for (label, row) in labels.iter().zip(grid) {
+    for (level, label) in labels[..height].iter().enumerate() {
+        let bottom = (height - level - 1) * 8;
+        let row: String = heights
+            .iter()
+            .map(|units| bar_glyph(units.saturating_sub(bottom).min(8), ascii))
+            .collect();
         let tick = match (ascii, label.is_empty()) {
             (true, true) => '|',
             (true, false) => '+',
@@ -78,7 +93,7 @@ pub fn token_totals<'a>(
         lines.push(format!(
             "{}{}",
             style.paint("meta", format!("{label:>axis$} {tick}")),
-            style.paint("accent", row.into_iter().collect::<String>().trim_end())
+            style.paint("accent", row.trim_end())
         ));
     }
     let (corner, rule) = if ascii { ('+', "-") } else { ('└', "─") };
@@ -87,7 +102,7 @@ pub fn token_totals<'a>(
         format!("{:>axis$} {corner}{}", labels[height], rule.repeat(plot)),
     ));
     let mut dates = String::new();
-    let intervals = last.min(span / (label_width + 2));
+    let intervals = last.min(span / (label_width + 5)).min(6);
     for i in 0..=intervals {
         let index = (i * last + intervals / 2) / intervals.max(1);
         let date = points[index].0;
@@ -358,6 +373,35 @@ mod tests {
     use clap::Parser;
 
     #[test]
+    fn trend_connects_the_peak_to_both_lower_endpoints() {
+        let (_, style) = fixture(vec![]);
+        let points = [("2026-01", 100), ("2026-02", 190), ("2026-03", 100)];
+        let lines = token_totals(
+            "Monthly total tokens",
+            points.into_iter(),
+            &style,
+            65,
+            false,
+        );
+        let outline: Vec<_> = lines[1..7]
+            .iter()
+            .map(|line| {
+                line.chars()
+                    .skip(5)
+                    .collect::<String>()
+                    .trim()
+                    .chars()
+                    .count()
+            })
+            .collect();
+        assert_eq!(lines[1].matches('█').count(), 1);
+        assert!(outline.windows(2).all(|pair| pair[0] < pair[1]));
+        let base = lines[6].split_once('│').unwrap().1.trim();
+        assert!(base.starts_with('▅') && base.ends_with('▅'));
+        assert!(!base.contains(' '));
+    }
+
+    #[test]
     fn token_timeline_fits_and_preserves_peaks() {
         let (_, style) = fixture(vec![]);
         for ascii in [true, false] {
@@ -369,11 +413,11 @@ mod tests {
             let lines = token_totals("Daily total tokens", points.into_iter(), &style, 64, ascii);
             let full = if ascii { '#' } else { '█' };
             assert!(lines[1].trim_start().starts_with("190 "));
-            assert!(lines[3].trim_start().starts_with("140 "));
-            assert!(lines[5].trim_start().starts_with("90 "));
+            assert!(lines[4].trim_start().starts_with("140 "));
+            assert!(lines[7].trim_start().starts_with("90 "));
             let x = |row: usize, ch| lines[row].chars().position(|c| c == ch).unwrap();
-            assert!(x(4, if ascii { '#' } else { '▃' }) < x(3, full));
-            assert!(x(3, full) < x(1, full));
+            assert!(x(6, if ascii { '#' } else { '▅' }) < x(4, full));
+            assert!(x(4, full) < x(1, full));
             let single = token_totals(
                 "Weekly total tokens",
                 [("2026-W44", 100)].into_iter(),
@@ -381,10 +425,10 @@ mod tests {
                 64,
                 ascii,
             );
-            assert!(single[5].trim_start().starts_with("90 "));
+            assert!(single[7].trim_start().starts_with("90 "));
             assert!(single[1].contains(full));
             assert_eq!(
-                lines[6].split_whitespace().collect::<Vec<_>>(),
+                lines[8].split_whitespace().collect::<Vec<_>>(),
                 ["2026-11-01", "2026-11-02", "2026-11-03"]
             );
             for width in 32..100 {
