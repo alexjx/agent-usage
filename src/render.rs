@@ -1082,12 +1082,13 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
             b.push(String::new());
         }
     } else {
-        if !stacked {
+        let chart_width = if !stacked {
             let head = std::iter::once(pad(labels[0], id_width, false))
                 .chain(titles.iter().zip(&widths).map(|(s, w)| pad(s, *w, true)))
                 .collect::<Vec<_>>()
                 .join(gap);
             text(&mut h, style, "meta", &head, width);
+            head.width().min(width)
         } else {
             text(
                 &mut h,
@@ -1102,7 +1103,8 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                 },
                 width,
             );
-        }
+            width
+        };
         let date_key = cli.date_key();
         let date_totals: std::collections::BTreeMap<_, _> = report
             .subtotals
@@ -1134,7 +1136,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                     .iter()
                     .map(|(&date, counts)| (date, counts.total)),
                 style,
-                width,
+                chart_width,
                 cli.ascii,
             );
             chart_len = b.len();
@@ -2524,6 +2526,37 @@ mod report_agent_sections_tests {
         assert_eq!(row.dimensions["model"], "unknown");
         row.dimensions.insert("provider".into(), "unknown".into());
         assert_eq!(row_label(&row, true), "  -");
+    }
+
+    #[test]
+    fn wide_terminal_keeps_all_thirty_bars_within_table_width() {
+        let cli = Cli::parse_from(["agent-usage", "daily", "--all", "--color", "never"]);
+        let mut report = crate::report::build(
+            &cli,
+            chrono_tz::UTC,
+            &crate::model::Scan::default(),
+            None,
+            chrono::Utc::now(),
+        )
+        .unwrap();
+        for day in 1..=30 {
+            let row = crate::report::Row {
+                dimensions: [("day".into(), format!("2026-11-{day:02}"))].into(),
+                counts: Counts {
+                    total: day,
+                    ..Default::default()
+                },
+            };
+            report.subtotals.push(row.clone());
+            report.rows.push(row);
+        }
+        let v = view(&cli, &report, &Style::new(&cli, false), 280, false);
+        let table = v.header.last().unwrap().width();
+        let chart = &v.body[..v.chart_len];
+        assert!(table < 140);
+        assert_eq!(chart.iter().map(|line| line.width()).max(), Some(table));
+        let bars = chart[chart.len() - 3].rsplit('│').next().unwrap();
+        assert_eq!(bars.chars().filter(|ch| *ch != ' ').count(), 30);
     }
 
     #[test]
