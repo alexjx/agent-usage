@@ -146,7 +146,7 @@ Terminal reports group models by agent. Pi rows show `provider/model` and other 
 | `sessions` | Each session's agent/provider/model/mode breakdown |
 | `session SELECTOR` | One session's usage |
 
-Each time-based table opens with a **total tokens** line chart. Days, weeks, or months with matching usage run from left to right. When multiple periods share a screen column, the chart shows the highest subtotal in that column. Use `--exact` for full counts in the table or `--ascii` for plain-text lines.
+Each time-based table opens with a **total tokens** bar chart. The vertical scale starts about 10% below the lowest subtotal to make small differences visible. Days, weeks, or months with matching usage run from left to right. When multiple periods share a screen column, the chart shows the highest subtotal in that column. Use `--exact` for full counts in the table or `--ascii` for plain-text bars.
 
 ```sh
 agent-usage daily --last 7

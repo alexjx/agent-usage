@@ -2830,7 +2830,15 @@ fn time_reports_chart_only_their_own_total_tokens() {
             .unwrap()
             .0;
         assert!(chart.is_ascii());
-        assert_eq!(chart.matches('*').count(), expected.len());
+        let bars = chart
+            .lines()
+            .rev()
+            .nth(2)
+            .unwrap()
+            .split_whitespace()
+            .filter(|part| part.starts_with('#'))
+            .count();
+        assert_eq!(bars, expected.len(), "{chart}");
         assert_eq!(
             chart
                 .lines()

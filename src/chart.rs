@@ -19,18 +19,22 @@ pub fn token_totals<'a>(
     if peak == 0 || width < 32 {
         return Vec::new();
     }
-    let height = 4;
-    let labels: Vec<_> = (0..=height)
-        .rev()
-        .map(|level| {
-            let tick = (peak as u128 * level as u128).div_ceil(height as u128) as u64;
-            if level == height || level == 0 || (level == 2 && peak > 1) {
-                render::number(tick, false)
-            } else {
-                String::new()
-            }
-        })
-        .collect();
+    // Leave the lowest subtotal visible above the truncated baseline.
+    let minimum = points.iter().map(|p| p.1).min().unwrap();
+    let baseline = minimum - minimum.div_ceil(10);
+    let range = peak - baseline;
+    let labels = [
+        render::number(peak, false),
+        String::new(),
+        if range > 1 {
+            render::number(baseline + range / 2, false)
+        } else {
+            String::new()
+        },
+        String::new(),
+        render::number(baseline, false),
+    ];
+    let height = labels.len() - 1;
     let axis = labels.iter().map(String::len).max().unwrap();
     let plot = width - axis - 2;
     let label_width = points.iter().map(|p| p.0.len()).max().unwrap();
@@ -48,52 +52,28 @@ pub fn token_totals<'a>(
         let col = &mut columns[position(index)];
         *col = Some(total.max(col.unwrap_or(0)));
     }
-    let (horizontal, vertical, dot) = if ascii {
-        ('-', '|', '*')
-    } else {
-        ('─', '│', '●')
-    };
-    let mut grid = vec![vec![' '; plot]; height + 1];
-    grid[height].fill(horizontal);
-    let mut previous: Option<(usize, usize)> = None;
+    let spacing = span / last.max(1);
+    let radius = (spacing.saturating_sub(2) / 2)
+        .min(2)
+        .min(label_width.saturating_sub(1) / 2);
+    let mut grid = vec![vec![' '; plot]; height];
     for (x, total) in columns.into_iter().enumerate() {
         let Some(total) = total else { continue };
-        let y =
-            height - ((total as u128 * height as u128 + peak as u128 / 2) / peak as u128) as usize;
-        if let Some((px, py)) = previous {
-            if py == y {
-                grid[y][px + 1..x].fill(horizontal);
-            } else {
-                let mid = (px + x).div_ceil(2);
-                grid[py][px + 1..mid].fill(horizontal);
-                for row in &mut grid[py.min(y) + 1..py.max(y)] {
-                    row[mid] = vertical;
-                }
-                let (start, end) = if ascii {
-                    ('+', '+')
-                } else if py < y {
-                    ('╮', '╰')
-                } else {
-                    ('╯', '╭')
-                };
-                grid[py][mid] = start;
-                if mid < x {
-                    grid[y][mid] = end;
-                    grid[y][mid + 1..x].fill(horizontal);
-                }
-            }
+        let scaled = (total - baseline) as u128 * height as u128 * 8;
+        let units = ((scaled + range as u128 / 2) / range as u128) as usize;
+        let units = units.max(usize::from(total > baseline));
+        for (level, row) in grid.iter_mut().rev().enumerate() {
+            let fill = units.saturating_sub(level * 8).min(8);
+            row[x - radius..=x + radius].fill(bar_glyph(fill, ascii));
         }
-        grid[y][x] = dot;
-        previous = Some((x, y));
     }
     let mut lines = vec![style.paint("bold", title)];
-    for (i, (label, row)) in labels.iter().zip(grid).enumerate() {
-        let tick = match (ascii, i == height, label.is_empty()) {
-            (true, _, true) => '|',
-            (true, _, _) => '+',
-            (_, true, _) => '└',
-            (_, _, true) => '│',
-            _ => '┤',
+    for (label, row) in labels.iter().zip(grid) {
+        let tick = match (ascii, label.is_empty()) {
+            (true, true) => '|',
+            (true, false) => '+',
+            (false, true) => '│',
+            (false, false) => '┤',
         };
         lines.push(format!(
             "{}{}",
@@ -101,6 +81,11 @@ pub fn token_totals<'a>(
             style.paint("accent", row.into_iter().collect::<String>().trim_end())
         ));
     }
+    let (corner, rule) = if ascii { ('+', "-") } else { ('└', "─") };
+    lines.push(style.paint(
+        "meta",
+        format!("{:>axis$} {corner}{}", labels[height], rule.repeat(plot)),
+    ));
     let mut dates = String::new();
     let intervals = last.min(span / (label_width + 2));
     for i in 0..=intervals {
@@ -117,6 +102,14 @@ pub fn token_totals<'a>(
     }
     lines.push(style.paint("meta", dates));
     lines
+}
+
+fn bar_glyph(fill: usize, ascii: bool) -> char {
+    if ascii && fill > 0 {
+        '#'
+    } else {
+        [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'][fill]
+    }
 }
 
 fn rate_label(rate: f64) -> String {
@@ -295,11 +288,7 @@ fn history(
             };
             let units = ((rate / scale * bar_rows as f64 * 8.0).round() as usize).max(1);
             let fill = units.saturating_sub((rows_above_zero - 1) * 8).min(8);
-            let glyph = if ascii && fill > 0 {
-                '#'
-            } else {
-                [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'][fill]
-            };
+            let glyph = bar_glyph(fill, ascii);
             let role = if index + 1 == count { "bold" } else { "accent" };
             line.push_str(&style.paint(role, glyph.to_string()));
         }
@@ -372,11 +361,28 @@ mod tests {
     fn token_timeline_fits_and_preserves_peaks() {
         let (_, style) = fixture(vec![]);
         for ascii in [true, false] {
-            let points = [("2026-11-01", 100), ("2026-11-02", 50), ("2026-11-03", 1)];
+            let points = [
+                ("2026-11-01", 100),
+                ("2026-11-02", 145),
+                ("2026-11-03", 190),
+            ];
             let lines = token_totals("Daily total tokens", points.into_iter(), &style, 64, ascii);
-            let dot = if ascii { '*' } else { '●' };
-            let x = |row: usize| lines[row].chars().position(|c| c == dot).unwrap();
-            assert!(x(1) < x(3) && x(3) < x(5));
+            let full = if ascii { '#' } else { '█' };
+            assert!(lines[1].trim_start().starts_with("190 "));
+            assert!(lines[3].trim_start().starts_with("140 "));
+            assert!(lines[5].trim_start().starts_with("90 "));
+            let x = |row: usize, ch| lines[row].chars().position(|c| c == ch).unwrap();
+            assert!(x(4, if ascii { '#' } else { '▃' }) < x(3, full));
+            assert!(x(3, full) < x(1, full));
+            let single = token_totals(
+                "Weekly total tokens",
+                [("2026-W44", 100)].into_iter(),
+                &style,
+                64,
+                ascii,
+            );
+            assert!(single[5].trim_start().starts_with("90 "));
+            assert!(single[1].contains(full));
             assert_eq!(
                 lines[6].split_whitespace().collect::<Vec<_>>(),
                 ["2026-11-01", "2026-11-02", "2026-11-03"]
@@ -385,7 +391,7 @@ mod tests {
                 let dense = (0..500).map(|i| ("2026-11-01", if i == 100 { u64::MAX } else { 1 }));
                 let lines = token_totals("Daily total tokens", dense, &style, width, ascii);
                 assert!(lines.iter().all(|line| line.width() <= width));
-                assert!(lines[1].contains(dot));
+                assert!(lines[1].contains(full));
             }
             assert!(
                 token_totals("Daily total tokens", points.into_iter(), &style, 18, ascii)
