@@ -299,7 +299,8 @@ impl Row {
     }
     pub fn identity(&self) -> String {
         [
-            "day", "month", "source", "agent", "provider", "session", "project", "model", "mode",
+            "day", "week", "month", "source", "agent", "provider", "session", "project", "model",
+            "mode",
         ]
         .into_iter()
         .filter_map(|k| self.dimensions.get(k).cloned())
@@ -566,13 +567,7 @@ pub fn build_cancellable(
         .map(|source| (source.name.clone(), source.pricing_provider.clone()))
         .collect();
     let groups = cli.groups();
-    let date_key = if groups.contains(&Group::Day) {
-        Some("day")
-    } else if groups.contains(&Group::Month) {
-        Some("month")
-    } else {
-        None
-    };
+    let date_key = cli.date_key();
     let mut grouped: BTreeMap<Vec<String>, (Row, BTreeSet<SessionKey>)> = BTreeMap::new();
     let mut dated: BTreeMap<String, (Row, BTreeSet<SessionKey>)> = BTreeMap::new();
     let mut total = Counts::default();
@@ -597,6 +592,14 @@ pub fn build_cancellable(
                         .timestamp
                         .with_timezone(&tz)
                         .format("%Y-%m-%d")
+                        .to_string(),
+                ),
+                Group::Week => (
+                    "week",
+                    event
+                        .timestamp
+                        .with_timezone(&tz)
+                        .format("%G-W%V")
                         .to_string(),
                 ),
                 Group::Month => (
@@ -690,11 +693,9 @@ pub fn build_cancellable(
             Sort::Cost => b.counts.cost_usd.cmp(&a.counts.cost_usd),
         };
         // Time-based reports remain chronological; selected sort applies within each period.
-        let time = a
-            .dimensions
-            .get("day")
-            .or(a.dimensions.get("month"))
-            .cmp(&b.dimensions.get("day").or(b.dimensions.get("month")));
+        let time = date_key.map_or(std::cmp::Ordering::Equal, |key| {
+            a.dimensions.get(key).cmp(&b.dimensions.get(key))
+        });
         time.then(cmp).then_with(|| a.identity().cmp(&b.identity()))
     });
     crate::cancel::check(stopped)?;
@@ -917,6 +918,12 @@ mod tests {
             ],
             ..Default::default()
         };
+        let weekly = dated_report(&["weekly", "--all"], &scan, None, chrono_tz::Asia::Shanghai);
+        assert_eq!(weekly.subtotals.len(), 2);
+        assert_eq!(weekly.subtotals[0].dimensions["week"], "2026-W44");
+        assert_eq!(weekly.subtotals[0].counts.total, 240);
+        assert_eq!(weekly.subtotals[1].dimensions["week"], "2026-W45");
+        assert_eq!(weekly.subtotals[1].counts.total, 120);
         let monthly = dated_report(
             &["monthly", "--all"],
             &scan,

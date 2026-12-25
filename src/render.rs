@@ -42,7 +42,10 @@ fn row_label(row: &crate::report::Row, grouped: bool) -> String {
     display.dimensions.remove("agent");
     format!(
         "{}{}",
-        if row.dimensions.contains_key("day") || row.dimensions.contains_key("month") {
+        if ["day", "week", "month"]
+            .iter()
+            .any(|key| row.dimensions.contains_key(*key))
+        {
             "    "
         } else {
             "  "
@@ -401,6 +404,9 @@ fn mode_label(counts: &Counts) -> &str {
     }
 }
 fn date_label(key: &str, value: &str) -> String {
+    if key == "week" {
+        return value.into();
+    }
     let date = if key == "day" {
         chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
     } else {
@@ -419,12 +425,29 @@ fn date_label(key: &str, value: &str) -> String {
 pub struct View {
     pub header: Vec<String>,
     pub chart_anchor: usize,
+    chart_len: usize,
     pub body: Vec<String>,
     pub footer: Vec<String>,
     pub identities: Vec<(String, usize)>,
     pub sections: Vec<(String, usize)>,
     pub session_rows: Vec<SessionRow>,
 }
+impl View {
+    // The chart scrolls with the body, above the pinned table headings.
+    pub fn show_chart(&mut self, offset: usize, page: usize) -> usize {
+        let count = self.chart_len.saturating_sub(offset).min(page);
+        if count > 0 {
+            self.header.splice(
+                self.chart_anchor..self.chart_anchor,
+                self.body[offset..offset + count]
+                    .iter_mut()
+                    .map(std::mem::take),
+            );
+        }
+        count
+    }
+}
+
 pub struct SessionRow {
     pub session: String,
     /// Typed navigation target; never reconstructed from rendered text.
@@ -807,6 +830,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
         );
     }
     let chart_anchor = h.len();
+    let mut chart_len = 0;
     let agent_sections = report
         .rows
         .iter()
@@ -822,6 +846,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                 crate::cli::Group::Model
                     | crate::cli::Group::Mode
                     | crate::cli::Group::Day
+                    | crate::cli::Group::Week
                     | crate::cli::Group::Month
             )
         }) {
@@ -1078,17 +1103,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                 width,
             );
         }
-        let date_key = if report.rows.iter().any(|r| r.dimensions.contains_key("day")) {
-            Some("day")
-        } else if report
-            .rows
-            .iter()
-            .any(|r| r.dimensions.contains_key("month"))
-        {
-            Some("month")
-        } else {
-            None
-        };
+        let date_key = cli.date_key();
         let date_totals: std::collections::BTreeMap<_, _> = report
             .subtotals
             .iter()
@@ -1100,6 +1115,31 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                 })
             })
             .collect();
+        if matches!(
+            cli.command,
+            None | Some(
+                crate::cli::Command::Daily
+                    | crate::cli::Command::Weekly
+                    | crate::cli::Command::Monthly
+            )
+        ) {
+            let title = match date_key {
+                Some("week") => "Weekly total tokens",
+                Some("month") => "Monthly total tokens",
+                _ => "Daily total tokens",
+            };
+            b = crate::chart::token_totals(
+                title,
+                date_totals
+                    .iter()
+                    .map(|(&date, counts)| (date, counts.total)),
+                style,
+                width,
+                cli.ascii,
+                cli.exact,
+            );
+            chart_len = b.len();
+        }
         let mut previous_date = None;
         let mut previous_agent = None;
         if agent_sections {
@@ -1121,7 +1161,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                 date_key.and_then(|key| row.dimensions.get(key).map(|date| (key, date)))
             {
                 if previous_date != Some(date) {
-                    if !b.is_empty() {
+                    if previous_date.is_some() {
                         b.push(String::new());
                     }
                     let label = date_label(key, date);
@@ -1292,6 +1332,7 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
     View {
         header: h,
         chart_anchor,
+        chart_len,
         body: b,
         footer: total_footer,
         identities,
@@ -1301,8 +1342,13 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
 }
 
 pub fn linear(cli: &Cli, report: &Report, width: usize, tty: bool) -> Vec<String> {
-    let v = view(cli, report, &Style::new(cli, tty), width, false);
-    v.header.into_iter().chain(v.body).chain(v.footer).collect()
+    let mut v = view(cli, report, &Style::new(cli, tty), width, false);
+    let chart = v.show_chart(0, usize::MAX);
+    v.header
+        .into_iter()
+        .chain(v.body.into_iter().skip(chart))
+        .chain(v.footer)
+        .collect()
 }
 
 #[cfg(test)]
@@ -2482,8 +2528,46 @@ mod report_agent_sections_tests {
     }
 
     #[test]
+    fn chart_scrolls_into_the_table_without_skipping_rows() {
+        let cli = Cli::parse_from(["agent-usage", "weekly", "--all", "--color", "never"]);
+        let style = Style::new(&cli, false);
+        let mut report = crate::report::build(
+            &cli,
+            chrono_tz::UTC,
+            &crate::model::Scan::default(),
+            None,
+            chrono::Utc::now(),
+        )
+        .unwrap();
+        for week in 1..=6 {
+            let row = crate::report::Row {
+                dimensions: [("week".into(), format!("2026-W{week:02}"))].into(),
+                counts: Counts {
+                    total: week,
+                    ..Default::default()
+                },
+            };
+            report.subtotals.push(row.clone());
+            report.rows.push(row);
+        }
+        for (offset, visible) in [(0, 3), (3, 3), (6, 1), (7, 0)] {
+            let mut v = view(&cli, &report, &style, 100, false);
+            let top = v.chart_anchor;
+            let chart = v.show_chart(offset, 3);
+            assert_eq!(chart, visible);
+            if chart > 0 {
+                assert!(v.header[top + chart - 1]
+                    .starts_with(&format!("2026-W{:02}", offset + chart - 1)));
+            }
+            if chart < 3 {
+                assert_eq!(v.body[offset + chart].trim(), "2026-W01");
+            }
+        }
+    }
+
+    #[test]
     fn reports_nest_agents_inside_dates_without_provider_prefixes() {
-        for command in ["daily", "monthly", "models", "sessions"] {
+        for command in ["daily", "weekly", "monthly", "models", "sessions"] {
             let cli = Cli::parse_from([
                 "agent-usage",
                 command,
@@ -2502,6 +2586,7 @@ mod report_agent_sections_tests {
             .unwrap();
             let period = match command {
                 "daily" => Some(("day", "2026-11-10")),
+                "weekly" => Some(("week", "2026-W46")),
                 "monthly" => Some(("month", "2026-11")),
                 _ => None,
             };

@@ -39,7 +39,12 @@ pub fn json(report: &Report, mut out: impl Write, lines: bool) -> Result<()> {
 }
 pub fn csv(report: &Report, out: impl Write) -> Result<()> {
     let mut w = csv::Writer::from_writer(out);
-    w.write_record([
+    let include_week = report.kind == "Weekly"
+        || report
+            .rows
+            .first()
+            .is_some_and(|r| r.dimensions.contains_key("week"));
+    let mut headers = vec![
         "schema_version",
         "agent",
         "provider",
@@ -68,7 +73,11 @@ pub fn csv(report: &Report, out: impl Write) -> Result<()> {
         "reasoning_missing",
         "assumed_events",
         "pricing_status",
-    ])?;
+    ];
+    if include_week {
+        headers.push("week");
+    }
+    w.write_record(headers)?;
     for row in &report.rows {
         let c = &row.counts;
         let mut values = ["agent", "provider"]
@@ -110,6 +119,9 @@ pub fn csv(report: &Report, out: impl Write) -> Result<()> {
             c.assumed_events.to_string(),
             c.pricing_status.clone(),
         ]);
+        if include_week {
+            values.push(row.dimensions.get("week").cloned().unwrap_or_default());
+        }
         w.write_record(values)?;
     }
     w.flush()?;

@@ -1,4 +1,4 @@
-//! Compact rolling output-speed history for the full-screen monitor.
+//! Terminal charts for usage reports and the live monitor.
 use crate::{
     model::AgentKind,
     render::{self, Style},
@@ -6,6 +6,36 @@ use crate::{
 };
 use std::time::Duration;
 use unicode_width::UnicodeWidthStr;
+
+pub fn token_totals<'a>(
+    title: &str,
+    points: impl Iterator<Item = (&'a str, u64)>,
+    style: &Style,
+    width: usize,
+    ascii: bool,
+    exact: bool,
+) -> Vec<String> {
+    let points: Vec<_> = points
+        .map(|(date, total)| (date, total, render::number(total, exact)))
+        .collect();
+    let peak = points.iter().map(|p| p.1).max().unwrap_or(0);
+    let dates = points.iter().map(|p| p.0.width()).max().unwrap_or(0);
+    let digits = points.iter().map(|p| p.2.len()).max().unwrap_or(0);
+    let plot = width.saturating_sub(dates + digits + 4).min(60);
+    if peak == 0 || plot < 4 || width < title.width() {
+        return Vec::new();
+    }
+    let mut lines = vec![style.paint("bold", title)];
+    for (date, total, value) in points {
+        let bars = (total as u128 * plot as u128 + peak as u128 / 2) / peak as u128;
+        let bar = if ascii { "#" } else { "█" }.repeat((bars as usize).max(usize::from(total > 0)));
+        lines.push(format!(
+            "{date:dates$}  {value:>digits$}  {}",
+            style.paint("accent", bar)
+        ));
+    }
+    lines
+}
 
 fn rate_label(rate: f64) -> String {
     if rate >= 1_000_000_000_000.0 {
@@ -255,6 +285,44 @@ mod tests {
     use super::*;
     use crate::{cli::Cli, model::Scan, monitor::Tracker, report};
     use clap::Parser;
+
+    #[test]
+    fn token_bars_share_a_scale_and_fit_the_terminal() {
+        let (_, style) = fixture(vec![]);
+        let points = [("2026-11-01", 100), ("2026-11-02", 50), ("2026-11-03", 1)];
+        for (ascii, bar) in [(true, "#"), (false, "█")] {
+            let lines = token_totals(
+                "Daily total tokens",
+                points.into_iter(),
+                &style,
+                27,
+                ascii,
+                true,
+            );
+            assert!(lines.iter().all(|line| line.width() <= 27));
+            assert_eq!(lines[1], format!("2026-11-01  100  {}", bar.repeat(10)));
+            assert_eq!(lines[2], format!("2026-11-02   50  {}", bar.repeat(5)));
+            assert_eq!(lines[3], format!("2026-11-03    1  {bar}"));
+        }
+        assert!(token_totals(
+            "Daily total tokens",
+            points.into_iter(),
+            &style,
+            18,
+            false,
+            true
+        )
+        .is_empty());
+        assert!(token_totals(
+            "Daily total tokens",
+            [("2026-11-01", 0)].into_iter(),
+            &style,
+            80,
+            false,
+            true
+        )
+        .is_empty());
+    }
 
     fn fixture(history: Vec<Option<f64>>) -> (MonitorInfo, Style) {
         let cli = Cli::parse_from(["agent-usage", "monitor", "--no-cost", "--color", "never"]);

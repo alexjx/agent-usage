@@ -2782,3 +2782,83 @@ fn ambiguous_bare_session_selectors_exit_with_argument_status() {
         "{error}"
     );
 }
+
+#[test]
+fn time_reports_chart_only_their_own_total_tokens() {
+    let f = date_subtotal_fixture();
+    for (command, title, expected) in [
+        (
+            "daily",
+            "Daily total tokens",
+            vec![("2026-10-31", "341,000"), ("2026-11-01", "5,800")],
+        ),
+        (
+            "weekly",
+            "Weekly total tokens",
+            vec![("2026-W44", "346,800")],
+        ),
+        (
+            "monthly",
+            "Monthly total tokens",
+            vec![("2026-10", "341,000"), ("2026-11", "5,800")],
+        ),
+    ] {
+        let output = f
+            .command()
+            .args([
+                command,
+                "--all",
+                "--timezone",
+                "UTC",
+                "--exact",
+                "--ascii",
+                "--format",
+                "table",
+                "--color",
+                "never",
+                "--agent",
+                "codex",
+                "--root",
+            ])
+            .arg(&f.root)
+            .output()
+            .unwrap();
+        success(&output);
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(text.matches("total tokens\n").count(), 1, "{text}");
+        let mut chart = text.split_once(title).unwrap().1.trim_start().lines();
+        for (date, number) in expected {
+            let mut row = chart.next().unwrap().split_whitespace();
+            assert_eq!(row.next(), Some(date));
+            assert_eq!(row.next(), Some(number));
+            assert!(row.next().unwrap().chars().all(|c| c == '#'));
+            assert_eq!(row.next(), None);
+        }
+        assert_eq!(chart.next(), Some(""));
+    }
+    let output = f
+        .command()
+        .args([
+            "weekly",
+            "--all",
+            "--timezone",
+            "UTC",
+            "--format",
+            "csv",
+            "--agent",
+            "codex",
+            "--root",
+        ])
+        .arg(&f.root)
+        .output()
+        .unwrap();
+    success(&output);
+    let mut reader = csv::Reader::from_reader(output.stdout.as_slice());
+    let week = reader
+        .headers()
+        .unwrap()
+        .iter()
+        .position(|h| h == "week")
+        .unwrap();
+    assert!(reader.records().all(|r| &r.unwrap()[week] == "2026-W44"));
+}

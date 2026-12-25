@@ -51,6 +51,7 @@ fn every_help_path_has_examples_and_action_specific_options() {
         vec![],
         vec!["models"],
         vec!["daily"],
+        vec!["weekly"],
         vec!["monthly"],
         vec!["sessions"],
         vec!["session"],

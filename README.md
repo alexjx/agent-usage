@@ -135,15 +135,26 @@ agent-usage models --agent claude-code --root /path/to/.claude --all
 
 ## Reports
 
-Terminal reports group models by agent. Pi rows show `provider/model` and other agents show plain model names. Daily and monthly reports nest these groups within each date or month and retain one subtotal per period. Structured exports keep provider and model separate.
+Terminal reports group models by agent. Pi rows show `provider/model` and other agents show plain model names. Daily, weekly, and monthly reports nest these groups within each period and retain one subtotal per period. Structured exports keep provider and model separate.
 
 | Command | Shows |
 | --- | --- |
 | `models` | Usage by agent, provider, model, and recorded service mode |
 | `daily` | Dates with agent/provider/model/mode rows underneath |
+| `weekly` | Usage by ISO week (Monday through Sunday), agent, provider, model, and mode |
 | `monthly` | Usage by month, agent, provider, model, and mode |
 | `sessions` | Each session's agent/provider/model/mode breakdown |
 | `session SELECTOR` | One session's usage |
+
+Each time-based table opens with a **total tokens** bar chart. Each bar shows one period with matching usage across the selected agents and models. The longest bar marks the largest subtotal. Use `--exact` for full counts or `--ascii` for plain-text bars.
+
+```sh
+agent-usage daily --last 7
+agent-usage weekly --last 28
+agent-usage monthly --all
+```
+
+`weekly` defaults to the current month through today. Week labels use the ISO week-year in the report timezone. Only dates inside the selected range contribute to a bar, so the first and last weeks can be partial.
 
 Bare `agent-usage` and `daily` report **since the most recent Codex quota reset** when every selected source is Codex. `~` marks an estimated reset. Without usable reset data—or when selected sources disagree—they fall back to the last 7 days, including today.
 
@@ -230,7 +241,7 @@ agent-usage models --today --mode fast
 agent-usage models --all --group-by agent,provider,model
 ```
 
-Daily reports show each date once. Every table ends with a **Total** for the full selection. Each date section ends with a **Subtotal**; monthly sections get their own subtotal. Session counts are unique within each period. JSON exposes subtotals in a separate array; CSV keeps only data rows so aggregates are not counted twice.
+Daily reports show each date once. Every table ends with a **Total** for the full selection. Each day, week, or month ends with a **Subtotal**. Session counts are unique within each period. JSON exposes subtotals in a separate array; CSV keeps only data rows so aggregates are not counted twice.
 
 The `Reqs` column in usage reports and monitor counts deduplicated request usage records in the selection. Older Codex logs can combine multiple requests in a single usage record.
 

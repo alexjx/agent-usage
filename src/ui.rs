@@ -291,6 +291,7 @@ where
                 text(&mut lines, &style, "Resize terminal / q Quit", width);
                 lines
             } else {
+                let chart = v.show_chart(offset, page);
                 let mut lines = v.header;
                 let mut context = Vec::new();
                 if let Some((label, line)) =
@@ -306,7 +307,13 @@ where
                 }
                 context.resize(date_rows, String::new());
                 lines.extend(context);
-                lines.extend(v.body.iter().skip(offset).take(page).cloned());
+                lines.extend(
+                    v.body
+                        .iter()
+                        .skip(offset + chart)
+                        .take(page - chart)
+                        .cloned(),
+                );
                 while lines.len() < height - footer_size {
                     lines.push(String::new());
                 }

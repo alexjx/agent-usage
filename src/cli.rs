@@ -45,6 +45,7 @@ pub enum Group {
     Provider,
     Source,
     Day,
+    Week,
     Month,
     Session,
     Project,
@@ -186,6 +187,11 @@ pub enum Command {
         after_help = "Examples:\n  agent-usage daily --last 7\n  agent-usage daily --since 2026-11-01 --until 2026-11-04\n  agent-usage daily --all --format csv\n  agent-usage daily --agent claude-code --last 7\n\nDefault period: Codex-only selections use the most recent quota reset,\nincluding short-term quotas. Selections with Claude Code, Antigravity, or Pi use the last 7 days.\nExplicit dates always override this.\nNo extra history is loaded to find a reset. --last N includes today; date bounds are inclusive."
     )]
     Daily,
+    /// Report total tokens and model usage by ISO week (Monday through Sunday).
+    #[command(
+        after_help = "Examples:\n  agent-usage weekly --last 28\n  agent-usage weekly --all\n\nDefault period: this month through today. Only selected dates count toward each week."
+    )]
+    Weekly,
     /// Report monthly usage by model and recorded service mode.
     #[command(
         after_help = "Examples:\n  agent-usage monthly --all\n  agent-usage monthly --since 2026-01-01\n\nDefault period: this month. Use --all or --since to include earlier months."
@@ -400,20 +406,27 @@ impl Cli {
             None
         }
     }
+    pub fn date_key(&self) -> Option<&'static str> {
+        let groups = self.groups();
+        [
+            (Group::Day, "day"),
+            (Group::Week, "week"),
+            (Group::Month, "month"),
+        ]
+        .into_iter()
+        .find_map(|(g, key)| groups.contains(&g).then_some(key))
+    }
     pub fn groups(&self) -> Vec<Group> {
         if !self.group_by.is_empty() {
             return self.group_by.clone();
         }
         match self.command {
-            None | Some(Command::Daily) => vec![
-                Group::Day,
-                Group::Agent,
-                Group::Provider,
-                Group::Model,
-                Group::Mode,
-            ],
-            Some(Command::Monthly) => vec![
-                Group::Month,
+            None | Some(Command::Daily | Command::Weekly | Command::Monthly) => vec![
+                match self.command {
+                    Some(Command::Weekly) => Group::Week,
+                    Some(Command::Monthly) => Group::Month,
+                    _ => Group::Day,
+                },
                 Group::Agent,
                 Group::Provider,
                 Group::Model,
@@ -432,6 +445,7 @@ impl Cli {
     pub fn kind(&self) -> &'static str {
         match self.command {
             None | Some(Command::Daily) => "Daily",
+            Some(Command::Weekly) => "Weekly",
             Some(Command::Monthly) => "Monthly",
             Some(Command::Sessions) => "Sessions",
             Some(Command::Session { .. }) => "Session",
