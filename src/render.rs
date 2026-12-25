@@ -1136,7 +1136,6 @@ pub fn view(cli: &Cli, report: &Report, style: &Style, width: usize, help: bool)
                 style,
                 width,
                 cli.ascii,
-                cli.exact,
             );
             chart_len = b.len();
         }
@@ -2553,12 +2552,10 @@ mod report_agent_sections_tests {
         for (offset, visible) in [(0, 3), (3, 3), (6, 1), (7, 0)] {
             let mut v = view(&cli, &report, &style, 100, false);
             let top = v.chart_anchor;
+            let expected = v.body[offset..offset + visible].to_vec();
             let chart = v.show_chart(offset, 3);
             assert_eq!(chart, visible);
-            if chart > 0 {
-                assert!(v.header[top + chart - 1]
-                    .starts_with(&format!("2026-W{:02}", offset + chart - 1)));
-            }
+            assert_eq!(v.header[top..top + chart], expected);
             if chart < 3 {
                 assert_eq!(v.body[offset + chart].trim(), "2026-W01");
             }

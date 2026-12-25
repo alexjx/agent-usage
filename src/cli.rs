@@ -153,7 +153,7 @@ pub struct Cli {
     /// Scrollable report viewer; auto opens it when a table exceeds the screen.
     #[arg(long, global = true, default_value = "auto")]
     pub pager: Pager,
-    /// Use ASCII separators and chart bars.
+    /// Use ASCII separators and chart characters.
     #[arg(long, global = true)]
     pub ascii: bool,
     /// Print full token counts instead of abbreviations.

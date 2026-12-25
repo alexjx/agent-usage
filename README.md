@@ -146,7 +146,7 @@ Terminal reports group models by agent. Pi rows show `provider/model` and other 
 | `sessions` | Each session's agent/provider/model/mode breakdown |
 | `session SELECTOR` | One session's usage |
 
-Each time-based table opens with a **total tokens** bar chart. Each bar shows one period with matching usage across the selected agents and models. The longest bar marks the largest subtotal. Use `--exact` for full counts or `--ascii` for plain-text bars.
+Each time-based table opens with a **total tokens** line chart. Days, weeks, or months with matching usage run from left to right. When multiple periods share a screen column, the chart shows the highest subtotal in that column. Use `--exact` for full counts in the table or `--ascii` for plain-text lines.
 
 ```sh
 agent-usage daily --last 7
@@ -154,7 +154,7 @@ agent-usage weekly --last 28
 agent-usage monthly --all
 ```
 
-`weekly` defaults to the current month through today. Week labels use the ISO week-year in the report timezone. Only dates inside the selected range contribute to a bar, so the first and last weeks can be partial.
+`weekly` defaults to the current month through today. Week labels use the ISO week-year in the report timezone. Only dates inside the selected range contribute to each weekly total, so the first and last weeks can be partial.
 
 Bare `agent-usage` and `daily` report **since the most recent Codex quota reset** when every selected source is Codex. `~` marks an estimated reset. Without usable reset data—or when selected sources disagree—they fall back to the last 7 days, including today.
 

@@ -2790,17 +2790,13 @@ fn time_reports_chart_only_their_own_total_tokens() {
         (
             "daily",
             "Daily total tokens",
-            vec![("2026-10-31", "341,000"), ("2026-11-01", "5,800")],
+            vec!["2026-10-31", "2026-11-01"],
         ),
-        (
-            "weekly",
-            "Weekly total tokens",
-            vec![("2026-W44", "346,800")],
-        ),
+        ("weekly", "Weekly total tokens", vec!["2026-W44"]),
         (
             "monthly",
             "Monthly total tokens",
-            vec![("2026-10", "341,000"), ("2026-11", "5,800")],
+            vec!["2026-10", "2026-11"],
         ),
     ] {
         let output = f
@@ -2826,15 +2822,24 @@ fn time_reports_chart_only_their_own_total_tokens() {
         success(&output);
         let text = String::from_utf8(output.stdout).unwrap();
         assert_eq!(text.matches("total tokens\n").count(), 1, "{text}");
-        let mut chart = text.split_once(title).unwrap().1.trim_start().lines();
-        for (date, number) in expected {
-            let mut row = chart.next().unwrap().split_whitespace();
-            assert_eq!(row.next(), Some(date));
-            assert_eq!(row.next(), Some(number));
-            assert!(row.next().unwrap().chars().all(|c| c == '#'));
-            assert_eq!(row.next(), None);
-        }
-        assert_eq!(chart.next(), Some(""));
+        let chart = text
+            .split_once(title)
+            .unwrap()
+            .1
+            .split_once("\n\n")
+            .unwrap()
+            .0;
+        assert!(chart.is_ascii());
+        assert_eq!(chart.matches('*').count(), expected.len());
+        assert_eq!(
+            chart
+                .lines()
+                .last()
+                .unwrap()
+                .split_whitespace()
+                .collect::<Vec<_>>(),
+            expected
+        );
     }
     let output = f
         .command()
